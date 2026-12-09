@@ -1,5 +1,8 @@
 import mongoose from "mongoose";
 import Workflow from "../models/Workflow.js";
+import { executeWorkflow } from "../services/workflowEngine.js";
+import Execution from "../models/Execution.js";
+
 
 export const createWorkflow = async (req, res) => {
     try {
@@ -210,6 +213,114 @@ export const deleteWorkflow = async (req, res) => {
 
         return res.status(200).json({
             message: "Workflow deleted successfully"
+        });
+
+    } catch (error) {
+        console.error(error);
+
+        return res.status(500).json({
+            message: "Internal server error"
+        });
+    }
+};
+
+
+export const runWorkflow = async (req, res) => {
+    try {
+        const { id } = req.params;
+
+        // Validate workflow ID
+        if (!mongoose.isObjectIdOrHexString(id)) {
+            return res.status(400).json({
+                message: "Invalid workflow ID"
+            });
+        }
+
+        // Find workflow
+        const workflow = await Workflow.findOne({
+            _id: id,
+            owner: req.user._id
+        });
+
+        if (!workflow) {
+            return res.status(404).json({
+                message: "Workflow not found"
+            });
+        }
+
+        if (workflow.nodes.length === 0) {
+            return res.status(400).json({
+                message: "Workflow has no nodes"
+            });
+        }
+
+        // Create execution record
+        const execution = await Execution.create({
+            workflow: workflow._id,
+            owner: req.user._id,
+            status: "running"
+        });
+
+        const startTime = Date.now();
+
+        let results;
+
+        try {
+            // Execute workflow
+            results = await executeWorkflow(
+                workflow.nodes,
+                workflow.edges
+            );
+
+        } catch (error) {
+            console.error(error);
+
+            const validationErrors = [
+                "Invalid edge connection",
+                "Workflow contains a circular dependency",
+                "Invalid sequential workflow",
+                "Disconnected or branching workflow",
+                "Unsupported URL or HTTP method"
+            ];
+
+            const isValidationError =
+                validationErrors.includes(error.message) ||
+                error.message.startsWith("Unsupported node type:");
+
+            // Update failed execution
+            execution.status = "failed";
+            execution.error = isValidationError
+                ? error.message
+                : "Workflow execution failed";
+
+            execution.duration = Date.now() - startTime;
+            execution.finishedAt = new Date();
+
+            await execution.save();
+
+            return res.status(isValidationError ? 400 : 500).json({
+                message: execution.error,
+                status: "failed",
+                executionId: execution._id
+            });
+        }
+
+        // Update successful execution
+        execution.status = "success";
+        execution.results = results;
+        execution.duration = Date.now() - startTime;
+        execution.finishedAt = new Date();
+
+        await execution.save();
+
+        return res.status(200).json({
+            message: "Workflow executed successfully",
+            executionId: execution._id,
+            workflowId: workflow._id,
+            status: execution.status,
+            duration: execution.duration,
+            totalNodes: results.length,
+            results
         });
 
     } catch (error) {
