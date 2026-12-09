@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import Workflow from "../models/Workflow.js";
 
 export const createWorkflow = async (req, res) => {
@@ -25,6 +26,190 @@ export const createWorkflow = async (req, res) => {
         return res.status(201).json({
             message: "Workflow created successfully",
             workflow
+        });
+
+    } catch (error) {
+        console.error(error);
+
+        return res.status(500).json({
+            message: "Internal server error"
+        });
+    }
+};
+
+
+export const getWorkflows = async (req, res) => {
+    try {
+        const workflows = await Workflow.find({
+            owner: req.user._id
+        }).sort({ createdAt: -1 });
+
+        return res.status(200).json({
+            count: workflows.length,
+            workflows
+        });
+
+    } catch (error) {
+        console.error(error);
+
+        return res.status(500).json({
+            message: "Internal server error"
+        });
+    }
+};
+
+export const getWorkflowById = async (req, res) => {
+    try {
+        const { id } = req.params;
+
+        // Validate workflow ID
+        if (!mongoose.isObjectIdOrHexString(id)) {
+            return res.status(400).json({
+                message: "Invalid workflow ID"
+            });
+        }
+
+        // Find workflow belonging to logged-in user
+        const workflow = await Workflow.findOne({
+            _id: id,
+            owner: req.user._id
+        });
+
+        if (!workflow) {
+            return res.status(404).json({
+                message: "Workflow not found"
+            });
+        }
+
+        return res.status(200).json({
+            workflow
+        });
+
+    } catch (error) {
+        console.error(error);
+
+        return res.status(500).json({
+            message: "Internal server error"
+        });
+    }
+};
+
+
+export const updateWorkflow = async (req, res) => {
+    try {
+        const { id } = req.params;
+
+        const {
+            name,
+            description = "",
+            nodes,
+            edges
+        } = req.body || {};
+
+        // Validate workflow ID
+        if (!mongoose.isObjectIdOrHexString(id)) {
+            return res.status(400).json({
+                message: "Invalid workflow ID"
+            });
+        }
+
+        // Validate name
+        if (typeof name !== "string" || !name.trim()) {
+            return res.status(400).json({
+                message: "Workflow name is required"
+            });
+        }
+
+        // Validate description
+        if (typeof description !== "string") {
+            return res.status(400).json({
+                message: "Invalid description"
+            });
+        }
+
+        // Validate nodes and edges
+        if (!Array.isArray(nodes) || !Array.isArray(edges)) {
+            return res.status(400).json({
+                message: "Nodes and edges must be arrays"
+            });
+        }
+
+        // Update workflow
+        const workflow = await Workflow.findOneAndUpdate(
+            {
+                _id: id,
+                owner: req.user._id
+            },
+            {
+                $set: {
+                    name,
+                    description,
+                    nodes,
+                    edges
+                }
+            },
+            {
+                returnDocument: "after",
+                runValidators: true
+            }
+        );
+
+        // Check whether workflow exists
+        if (!workflow) {
+            return res.status(404).json({
+                message: "Workflow not found"
+            });
+        }
+
+        return res.status(200).json({
+            message: "Workflow updated successfully",
+            workflow
+        });
+
+    } catch (error) {
+        if (
+            error.name === "ValidationError" ||
+            error.name === "CastError"
+        ) {
+            return res.status(400).json({
+                message: "Invalid workflow data"
+            });
+        }
+
+        console.error(error);
+
+        return res.status(500).json({
+            message: "Internal server error"
+        });
+    }
+};
+
+
+export const deleteWorkflow = async (req, res) => {
+    try {
+        const { id } = req.params;
+
+        // Validate workflow ID
+        if (!mongoose.isObjectIdOrHexString(id)) {
+            return res.status(400).json({
+                message: "Invalid workflow ID"
+            });
+        }
+
+        // Find and delete workflow
+        const workflow = await Workflow.findOneAndDelete({
+            _id: id,
+            owner: req.user._id
+        });
+
+        if (!workflow) {
+            return res.status(404).json({
+                message: "Workflow not found"
+            });
+        }
+
+        return res.status(200).json({
+            message: "Workflow deleted successfully"
         });
 
     } catch (error) {
