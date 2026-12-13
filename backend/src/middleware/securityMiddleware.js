@@ -9,7 +9,7 @@ export const createCorsMiddleware = () => {
   const allowedOrigins = new Set(
     rawOrigins
       .split(',')
-      .map((o) => o.trim())
+      .map((o) => o.trim().replace(/\/+$/, ''))
       .filter(Boolean)
   );
 
