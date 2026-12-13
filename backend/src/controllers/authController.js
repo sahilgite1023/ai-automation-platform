@@ -68,8 +68,15 @@ export const registerUser = async (req, res) => {
     });
   } catch (error) {
     if (error.code === 11000) {
-      return res.status(409).json({
-        message: 'User already exists'
+      const dupKeys = Object.keys(error.keyPattern || {});
+      if (dupKeys.length === 0 || dupKeys.includes('email')) {
+        return res.status(409).json({
+          message: 'User already exists'
+        });
+      }
+      console.error('[Register] Unexpected duplicate key index on users collection:', dupKeys.join(','));
+      return res.status(500).json({
+        message: `Database index conflict on field (${dupKeys.join(', ')}). Ensure MONGO_URL uses a dedicated database name.`
       });
     }
 
