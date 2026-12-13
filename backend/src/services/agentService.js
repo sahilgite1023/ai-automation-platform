@@ -175,7 +175,7 @@ export const runAgent = async (prompt, allowedToolNames = getDefaultPermittedToo
   }
 
   const ai = aiClient || new GoogleGenAI({ apiKey: resolvedApiKey });
-  const model = overrideModel || process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const model = overrideModel || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
   const startedAt = Date.now();
   const deadlineMs = startedAt + timeoutMs;

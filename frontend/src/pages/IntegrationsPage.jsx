@@ -163,7 +163,7 @@ export default function IntegrationsPage() {
       subtitle: 'Interactions API · Text, JSON Schema & Tool Calling',
       mark: GeminiMark,
       info: integrations.gemini,
-      meta: `Model: ${integrations.gemini?.model || 'gemini-2.5-flash'} · Source: ${integrations.gemini?.source || 'none'}`,
+      meta: `Model: ${integrations.gemini?.model || 'gemini-3.5-flash-lite'} · Source: ${integrations.gemini?.source || 'none'}`,
       configLink: '/settings'
     },
     {

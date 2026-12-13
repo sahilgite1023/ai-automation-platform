@@ -23,7 +23,7 @@ const loadPrefs = () => {
         defaultMaxIterations: 5,
         defaultMaxToolCalls: 10,
         defaultTimeoutMs: 30000,
-        defaultModel: 'gemini-2.5-flash'
+        defaultModel: 'gemini-3.5-flash-lite'
       }
     );
   } catch {
@@ -31,7 +31,7 @@ const loadPrefs = () => {
       defaultMaxIterations: 5,
       defaultMaxToolCalls: 10,
       defaultTimeoutMs: 30000,
-      defaultModel: 'gemini-2.5-flash'
+      defaultModel: 'gemini-3.5-flash-lite'
     };
   }
 };

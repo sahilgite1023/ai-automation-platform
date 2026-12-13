@@ -73,7 +73,7 @@ export const getIntegrationsStatus = async (req, res, next) => {
         gemini: {
           configured: Boolean(process.env.GEMINI_API_KEY) || userHasGemini,
           source: userHasGemini ? 'user_credential' : process.env.GEMINI_API_KEY ? 'environment' : 'none',
-          model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+          model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
           ...geminiTest
         },
         telegram: {
