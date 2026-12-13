@@ -1,44 +1,42 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI } from '@google/genai';
 
-export const generateAIResponse = async (prompt, schema = null) => {
+export const generateAIResponse = async (prompt, schema = null, options = {}) => {
+  const resolvedApiKey = options.apiKey || process.env.GEMINI_API_KEY;
+  if (!resolvedApiKey) {
+    throw new Error('Gemini API key is missing');
+  }
 
-    if (!process.env.GEMINI_API_KEY) {
-        throw new Error("Gemini API key is missing");
-    }
+  const ai = options.aiClient || new GoogleGenAI({
+    apiKey: resolvedApiKey
+  });
 
-    const ai = new GoogleGenAI({
-        apiKey: process.env.GEMINI_API_KEY
-    });
+  const model = options.model || process.env.GEMINI_MODEL || 'gemini-2.5-flash';
 
-    const model = process.env.GEMINI_MODEL
-        || "gemini-3.5-flash-lite";
+  const requestOptions = {
+    model,
+    input: prompt,
+    store: false
+  };
 
-    const options = {
-        model,
-        input: prompt,
-        store: false
+  if (schema) {
+    requestOptions.response_format = {
+      type: 'text',
+      mime_type: 'application/json',
+      schema
     };
+  }
 
-    if (schema) {
-        options.response_format = {
-            type: "text",
-            mime_type: "application/json",
-            schema
-        };
-    }
+  const interaction = await ai.interactions.create(requestOptions);
 
-    console.log("Structured output enabled:", Boolean(schema));
+  const text = interaction.output_text;
 
-    const interaction = await ai.interactions.create(options);
+  if (typeof text !== 'string' || !text.trim()) {
+    throw new Error('Gemini returned an empty response');
+  }
 
-    const text = interaction.output_text;
-
-    if (typeof text !== "string" || !text.trim()) {
-        throw new Error("Gemini returned an empty response");
-    }
-
-    return {
-        model,
-        text
-    };
+  return {
+    model,
+    text,
+    usage: interaction.usage || null
+  };
 };

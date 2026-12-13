@@ -1,0 +1,87 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --surface-0: 248 248 250;
+  --surface-1: 255 255 255;
+  --surface-2: 241 241 245;
+  --surface-3: 228 228 234;
+  --border-c: 226 226 233;
+}
+
+.dark {
+  --surface-0: 9 9 12;
+  --surface-1: 14 14 18;
+  --surface-2: 22 22 28;
+  --surface-3: 32 32 41;
+  --border-c: 38 38 48;
+}
+
+@layer base {
+  html {
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    background-color: rgb(var(--surface-0));
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  }
+}
+
+/* Subtle Swiss micro-grid utility */
+.bg-grid-subtle {
+  background-image:
+    linear-gradient(to right, rgba(113, 113, 122, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(113, 113, 122, 0.08) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(113, 113, 122, 0.32);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(113, 113, 122, 0.55);
+}
+
+/* React Flow visual refinement */
+.react-flow__edge-path {
+  stroke: rgba(129, 140, 248, 0.55);
+  stroke-width: 2;
+}
+.react-flow__edge.selected .react-flow__edge-path {
+  stroke: #6366f1;
+  stroke-width: 2.5;
+}
+.react-flow__controls {
+  box-shadow: none !important;
+  border: 1px solid rgb(var(--border-c)) !important;
+  border-radius: 10px !important;
+  overflow: hidden;
+  background: rgb(var(--surface-1)) !important;
+}
+.react-flow__controls-button {
+  background: rgb(var(--surface-1)) !important;
+  color: rgb(161 161 170) !important;
+  border-bottom: 1px solid rgb(var(--border-c)) !important;
+}
+.react-flow__controls-button:hover {
+  background: rgb(var(--surface-2)) !important;
+  color: rgb(244 244 245) !important;
+}
+.react-flow__minimap {
+  background: rgb(var(--surface-1)) !important;
+  border: 1px solid rgb(var(--border-c)) !important;
+  border-radius: 10px !important;
+}

@@ -1,0 +1,11 @@
+{
+  "name": "ai-automation-platform",
+  "private": true,
+  "scripts": {
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build:frontend": "npm --prefix frontend run build",
+    "test:backend": "npm --prefix backend test",
+    "start:backend": "npm --prefix backend start"
+  }
+}

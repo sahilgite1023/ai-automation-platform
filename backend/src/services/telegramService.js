@@ -1,20 +1,22 @@
-export const sendTelegramMessage = async (message) => {
-  const token = process.env.TELEGRAM_BOT_TOKEN
-  const chatId = process.env.TELEGRAM_CHAT_ID
+import { ValidationError } from '../utils/errors.js';
+
+export const sendTelegramMessage = async (message, credentials = {}) => {
+  const token = credentials.botToken || process.env.TELEGRAM_BOT_TOKEN;
+  const chatId = credentials.chatId || process.env.TELEGRAM_CHAT_ID;
 
   if (!token || !chatId) {
-    throw new Error('Telegram credentials are missing')
+    throw new ValidationError('Telegram credentials are missing');
   }
 
   if (typeof message !== 'string' || !message.trim()) {
-    throw new Error('Telegram message is required')
+    throw new ValidationError('Telegram message is required');
   }
 
   if (message.length > 4096) {
-    throw new Error('Telegram message is too long')
+    throw new ValidationError('Telegram message is too long');
   }
 
-  let response
+  let response;
 
   try {
     response = await fetch(
@@ -31,20 +33,20 @@ export const sendTelegramMessage = async (message) => {
         signal: AbortSignal.timeout(10000),
         redirect: 'error'
       }
-    )
+    );
   } catch {
-    throw new Error('Telegram connection failed')
+    throw new Error('Telegram connection failed');
   }
 
-  const data = await response.json()
+  const data = await response.json();
 
   if (!response.ok || !data.ok) {
-    throw new Error('Telegram message delivery failed')
+    throw new Error('Telegram message delivery failed');
   }
 
   return {
     success: true,
     messageId: data.result.message_id,
     message: data.result.text
-  }
-}
+  };
+};

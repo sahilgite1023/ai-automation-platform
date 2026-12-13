@@ -1,37 +1,37 @@
-import express from "express";
-import dotenv from "dotenv";
-import cors from "cors";
-import connectDB from "./config/db.js";
-import authRoutes from "./routes/authRoutes.js";
-import workflowRoutes from "./routes/workflowRoutes.js";
-import executionRoutes from "./routes/executionRoutes.js";
+import dotenv from 'dotenv';
+import connectDB from './config/db.js';
+import { createApp } from './app.js';
+import { initQueueSystem, shutdownQueueSystem } from './services/queueService.js';
+import { initScheduler, stopAllSchedules } from './services/schedulerService.js';
 
 dotenv.config();
 
-const app = express()
-
-app.use(cors());
-app.use(express.json());
-app.use("/api/auth", authRoutes);
-app.use("/api/workflows", workflowRoutes);
-app.use("/api/executions", executionRoutes);
-
-
-app.get("/",(req,res)=>{
-    res.status(200).json({
-        message:"AI Automation Platform API is running"
-    });
-});
-
-
+const app = createApp();
 const PORT = process.env.PORT || 5000;
 
-const startServer = async()=>{
-    await connectDB();
-}
+let server;
 
-app.listen(PORT,()=>{
-    console.log(`http://localhost:${PORT}`)
-});
+const startServer = async () => {
+  await connectDB();
+  await initQueueSystem();
+  await initScheduler();
+
+  server = app.listen(PORT, () => {
+    console.log(`Server listening on http://localhost:${PORT}`);
+  });
+};
+
+const gracefulShutdown = async () => {
+  stopAllSchedules();
+  await shutdownQueueSystem();
+  if (server) {
+    server.close(() => process.exit(0));
+  } else {
+    process.exit(0);
+  }
+};
+
+process.on('SIGINT', gracefulShutdown);
+process.on('SIGTERM', gracefulShutdown);
 
 startServer();

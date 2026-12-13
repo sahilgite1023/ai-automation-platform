@@ -1,0 +1,798 @@
+import { ValidationError } from '../utils/errors.js';
+import { safeFetch } from '../utils/urlSecurity.js';
+
+const registry = new Map();
+
+/**
+ * Registers a tool in the central Tool Registry.
+ * Allows adding new tools without changing the core agent loop.
+ */
+export const registerTool = (definition, handler, meta = {}) => {
+  if (!definition || typeof definition.name !== 'string' || !definition.name.trim()) {
+    throw new Error('Tool definition requires a valid name');
+  }
+  if (typeof handler !== 'function') {
+    throw new Error(`Tool "${definition.name}" requires a handler function`);
+  }
+
+  const entry = {
+    definition: {
+      type: 'function',
+      name: definition.name,
+      description: definition.description || '',
+      parameters: definition.parameters || { type: 'object', properties: {} }
+    },
+    handler,
+    meta: {
+      category: meta.category || 'general',
+      restricted: Boolean(meta.restricted),
+      requiresApproval: Boolean(meta.requiresApproval),
+      permittedByDefault: meta.permittedByDefault !== undefined ? Boolean(meta.permittedByDefault) : !meta.restricted
+    }
+  };
+
+  registry.set(definition.name, entry);
+  return entry;
+};
+
+const validateNumbers = (a, b) => {
+  if (!Number.isFinite(a) || !Number.isFinite(b)) {
+    throw new ValidationError('Invalid tool arguments');
+  }
+};
+
+const getNestedValue = (obj, path) => {
+  if (typeof path !== 'string' || !path.trim()) return undefined;
+  const segments = path.split('.');
+  let current = obj;
+  for (const key of segments) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+      throw new ValidationError('Unsafe property path');
+    }
+    if (current === null || typeof current !== 'object' || !Object.hasOwn(current, key)) {
+      return undefined;
+    }
+    current = current[key];
+  }
+  return current;
+};
+
+// -------------------- Math Tools --------------------
+
+registerTool(
+  {
+    name: 'add_numbers',
+    description: 'Adds two numbers',
+    parameters: {
+      type: 'object',
+      properties: {
+        a: { type: 'number' },
+        b: { type: 'number' }
+      },
+      required: ['a', 'b']
+    }
+  },
+  ({ a, b }) => {
+    validateNumbers(a, b);
+    return { result: a + b };
+  },
+  { category: 'math' }
+);
+
+registerTool(
+  {
+    name: 'multiply_numbers',
+    description: 'Multiplies two numbers',
+    parameters: {
+      type: 'object',
+      properties: {
+        a: { type: 'number' },
+        b: { type: 'number' }
+      },
+      required: ['a', 'b']
+    }
+  },
+  ({ a, b }) => {
+    validateNumbers(a, b);
+    return { result: a * b };
+  },
+  { category: 'math' }
+);
+
+registerTool(
+  {
+    name: 'subtract_numbers',
+    description: 'Subtracts the second number from the first number',
+    parameters: {
+      type: 'object',
+      properties: {
+        a: { type: 'number' },
+        b: { type: 'number' }
+      },
+      required: ['a', 'b']
+    }
+  },
+  ({ a, b }) => {
+    validateNumbers(a, b);
+    return { result: a - b };
+  },
+  { category: 'math' }
+);
+
+registerTool(
+  {
+    name: 'divide_numbers',
+    description: 'Divides the first number by the second non-zero number',
+    parameters: {
+      type: 'object',
+      properties: {
+        a: { type: 'number' },
+        b: { type: 'number' }
+      },
+      required: ['a', 'b']
+    }
+  },
+  ({ a, b }) => {
+    validateNumbers(a, b);
+    if (b === 0) {
+      throw new ValidationError('Division by zero is not allowed');
+    }
+    return { result: a / b };
+  },
+  { category: 'math' }
+);
+
+registerTool(
+  {
+    name: 'calculate_statistics',
+    description: 'Computes count, sum, average, min, max, and median for an array of numbers',
+    parameters: {
+      type: 'object',
+      properties: {
+        numbers: {
+          type: 'array',
+          items: { type: 'number' },
+          description: 'Array of finite numbers'
+        }
+      },
+      required: ['numbers']
+    }
+  },
+  ({ numbers }) => {
+    if (!Array.isArray(numbers) || numbers.length === 0 || numbers.length > 10000) {
+      throw new ValidationError('numbers must be a non-empty array of up to 10000 numbers');
+    }
+    if (!numbers.every((n) => Number.isFinite(n))) {
+      throw new ValidationError('All elements in numbers must be finite numbers');
+    }
+    const sorted = [...numbers].sort((x, y) => x - y);
+    const sum = sorted.reduce((acc, n) => acc + n, 0);
+    const mid = Math.floor(sorted.length / 2);
+    const median = sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+    return {
+      count: sorted.length,
+      sum,
+      average: sum / sorted.length,
+      min: sorted[0],
+      max: sorted[sorted.length - 1],
+      median
+    };
+  },
+  { category: 'math' }
+);
+
+// -------------------- Date & Time Tools --------------------
+
+registerTool(
+  {
+    name: 'get_current_datetime',
+    description: 'Returns the current date and time in UTC (and optionally in an IANA timezone)',
+    parameters: {
+      type: 'object',
+      properties: {
+        timezone: {
+          type: 'string',
+          description: 'Optional IANA timezone name (e.g., UTC, America/New_York, Asia/Kolkata)'
+        }
+      }
+    }
+  },
+  ({ timezone = 'UTC' } = {}) => {
+    const now = new Date();
+    const tz = typeof timezone === 'string' && timezone.trim() ? timezone.trim() : 'UTC';
+    let formatted;
+    try {
+      formatted = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz,
+        dateStyle: 'full',
+        timeStyle: 'long'
+      }).format(now);
+    } catch {
+      throw new ValidationError(`Invalid timezone: ${tz}`);
+    }
+    return {
+      datetime: now.toISOString(),
+      unixMs: now.getTime(),
+      timezone: tz,
+      formatted
+    };
+  },
+  { category: 'datetime' }
+);
+
+registerTool(
+  {
+    name: 'date_diff',
+    description: 'Calculates the difference between two ISO date strings in milliseconds, seconds, minutes, hours, and days',
+    parameters: {
+      type: 'object',
+      properties: {
+        startDate: { type: 'string', description: 'Start ISO date string' },
+        endDate: { type: 'string', description: 'End ISO date string' }
+      },
+      required: ['startDate', 'endDate']
+    }
+  },
+  ({ startDate, endDate }) => {
+    const start = new Date(startDate);
+    const end = new Date(endDate);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      throw new ValidationError('Invalid date string provided');
+    }
+    const diffMs = end.getTime() - start.getTime();
+    return {
+      diffMs,
+      diffSeconds: diffMs / 1000,
+      diffMinutes: diffMs / 60000,
+      diffHours: diffMs / 3600000,
+      diffDays: diffMs / 86400000
+    };
+  },
+  { category: 'datetime' }
+);
+
+// -------------------- HTTP & External Data Tools --------------------
+
+registerTool(
+  {
+    name: 'fetch_posts',
+    description: 'Fetches sample posts from an external API',
+    parameters: {
+      type: 'object',
+      properties: {
+        limit: {
+          type: 'integer',
+          description: 'Number of posts to return',
+          minimum: 1,
+          maximum: 20
+        }
+      },
+      required: ['limit']
+    }
+  },
+  async ({ limit }) => {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 20) {
+      throw new ValidationError('Limit must be between 1 and 20');
+    }
+
+    const res = await safeFetch('https://jsonplaceholder.typicode.com/posts', {
+      method: 'GET',
+      timeoutMs: 10000,
+      maxBytes: 512 * 1024
+    });
+
+    if (!res.ok) {
+      throw new Error('Failed to fetch posts');
+    }
+
+    const posts = res.data;
+    if (!Array.isArray(posts)) {
+      throw new Error('Invalid API response');
+    }
+
+    const selectedPosts = posts.slice(0, limit);
+    return {
+      totalPosts: posts.length,
+      returnedPosts: selectedPosts.length,
+      posts: selectedPosts
+    };
+  },
+  { category: 'http' }
+);
+
+registerTool(
+  {
+    name: 'http_get_json',
+    description: 'Performs a safe, read-only HTTP GET request to a public HTTPS/HTTP API with SSRF and response-size protections',
+    parameters: {
+      type: 'object',
+      properties: {
+        url: {
+          type: 'string',
+          description: 'Public HTTP or HTTPS URL to fetch'
+        },
+        headers: {
+          type: 'object',
+          description: 'Optional request headers'
+        }
+      },
+      required: ['url']
+    }
+  },
+  async ({ url, headers }, context = {}) => {
+    const allowedDomains = Array.isArray(context.allowedHttpDomains)
+      ? context.allowedHttpDomains
+      : [];
+
+    const res = await safeFetch(url, {
+      method: 'GET',
+      headers,
+      timeoutMs: 10000,
+      maxBytes: 256 * 1024,
+      allowedDomains
+    });
+
+    return {
+      status: res.status,
+      ok: res.ok,
+      data: res.data
+    };
+  },
+  { category: 'http' }
+);
+
+// -------------------- JSON, Filter, Text & Dataset Tools --------------------
+
+registerTool(
+  {
+    name: 'transform_json',
+    description: 'Extracts a nested path, picks or omits keys, or maps fields from a JSON object or array',
+    parameters: {
+      type: 'object',
+      properties: {
+        data: {
+          description: 'JSON object or array to transform'
+        },
+        extractPath: {
+          type: 'string',
+          description: 'Optional dot-separated path to extract before picking/omitting'
+        },
+        pickFields: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional list of top-level keys to keep'
+        },
+        omitFields: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional list of top-level keys to remove'
+        }
+      },
+      required: ['data']
+    }
+  },
+  ({ data, extractPath, pickFields, omitFields }) => {
+    let target = data;
+    if (typeof extractPath === 'string' && extractPath.trim()) {
+      target = getNestedValue(data, extractPath.trim());
+    }
+
+    const transformObject = (obj) => {
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return obj;
+      let result = { ...obj };
+      if (Array.isArray(pickFields) && pickFields.length > 0) {
+        result = {};
+        for (const key of pickFields) {
+          if (typeof key === 'string' && Object.hasOwn(obj, key)) {
+            result[key] = obj[key];
+          }
+        }
+      }
+      if (Array.isArray(omitFields) && omitFields.length > 0) {
+        for (const key of omitFields) {
+          if (typeof key === 'string') {
+            delete result[key];
+          }
+        }
+      }
+      return result;
+    };
+
+    const transformed = Array.isArray(target)
+      ? target.map(transformObject)
+      : transformObject(target);
+
+    return { transformed };
+  },
+  { category: 'data' }
+);
+
+registerTool(
+  {
+    name: 'filter_data',
+    description: 'Filters an array of objects by a field condition (equals, not_equals, contains, gt, lt, exists)',
+    parameters: {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          description: 'Array of objects to filter'
+        },
+        field: {
+          type: 'string',
+          description: 'Dot-separated field path to inspect'
+        },
+        operator: {
+          type: 'string',
+          enum: ['equals', 'not_equals', 'contains', 'gt', 'lt', 'exists'],
+          description: 'Comparison operator'
+        },
+        value: {
+          description: 'Expected value for comparison'
+        }
+      },
+      required: ['items', 'field', 'operator']
+    }
+  },
+  ({ items, field, operator, value }) => {
+    if (!Array.isArray(items) || items.length > 5000) {
+      throw new ValidationError('items must be an array of at most 5000 elements');
+    }
+    const validOps = ['equals', 'not_equals', 'contains', 'gt', 'lt', 'exists'];
+    if (!validOps.includes(operator)) {
+      throw new ValidationError(`Unsupported filter operator: ${operator}`);
+    }
+
+    const filtered = items.filter((item) => {
+      const actual = getNestedValue(item, field);
+      switch (operator) {
+        case 'equals':
+          return actual === value;
+        case 'not_equals':
+          return actual !== value;
+        case 'contains':
+          if (typeof actual === 'string') return actual.includes(String(value ?? ''));
+          if (Array.isArray(actual)) return actual.includes(value);
+          return false;
+        case 'gt':
+          return typeof actual === 'number' && typeof value === 'number' && actual > value;
+        case 'lt':
+          return typeof actual === 'number' && typeof value === 'number' && actual < value;
+        case 'exists':
+          return actual !== undefined && actual !== null;
+        default:
+          return false;
+      }
+    });
+
+    return {
+      totalInput: items.length,
+      matchedCount: filtered.length,
+      items: filtered
+    };
+  },
+  { category: 'data' }
+);
+
+registerTool(
+  {
+    name: 'process_text',
+    description: 'Processes text: returns length/word/line metrics and performs safe transformations (lowercase, uppercase, trim, truncate, split_lines)',
+    parameters: {
+      type: 'object',
+      properties: {
+        text: { type: 'string' },
+        operation: {
+          type: 'string',
+          enum: ['metrics', 'lowercase', 'uppercase', 'trim', 'truncate', 'split_lines']
+        },
+        maxLength: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 50000
+        }
+      },
+      required: ['text', 'operation']
+    }
+  },
+  ({ text, operation = 'metrics', maxLength = 500 }) => {
+    if (typeof text !== 'string') {
+      throw new ValidationError('text must be a string');
+    }
+    if (text.length > 100000) {
+      throw new ValidationError('text exceeds maximum allowed length');
+    }
+
+    const words = text.trim() ? text.trim().split(/\s+/) : [];
+    const lines = text.split(/\r?\n/);
+
+    const metrics = {
+      characterCount: text.length,
+      wordCount: words.length,
+      lineCount: lines.length
+    };
+
+    switch (operation) {
+      case 'metrics':
+        return metrics;
+      case 'lowercase':
+        return { ...metrics, text: text.toLowerCase() };
+      case 'uppercase':
+        return { ...metrics, text: text.toUpperCase() };
+      case 'trim':
+        return { ...metrics, text: text.trim() };
+      case 'truncate': {
+        const limit = Number.isInteger(maxLength) && maxLength > 0 ? maxLength : 500;
+        return {
+          ...metrics,
+          text: text.length > limit ? `${text.slice(0, limit)}...` : text
+        };
+      }
+      case 'split_lines':
+        return { ...metrics, lines };
+      default:
+        throw new ValidationError(`Unsupported text operation: ${operation}`);
+    }
+  },
+  { category: 'text' }
+);
+
+registerTool(
+  {
+    name: 'analyze_dataset',
+    description: 'Analyzes an array of objects: computes total records, numeric field summary stats, and optional group-by counts',
+    parameters: {
+      type: 'object',
+      properties: {
+        records: {
+          type: 'array',
+          description: 'Array of JSON objects'
+        },
+        numericField: {
+          type: 'string',
+          description: 'Optional numeric field path to summarize'
+        },
+        groupByField: {
+          type: 'string',
+          description: 'Optional field path to count occurrences by group'
+        }
+      },
+      required: ['records']
+    }
+  },
+  ({ records, numericField, groupByField }) => {
+    if (!Array.isArray(records) || records.length > 5000) {
+      throw new ValidationError('records must be an array of at most 5000 items');
+    }
+
+    const summary = {
+      totalRecords: records.length
+    };
+
+    if (typeof numericField === 'string' && numericField.trim()) {
+      const values = records
+        .map((r) => getNestedValue(r, numericField.trim()))
+        .filter((v) => typeof v === 'number' && Number.isFinite(v));
+
+      if (values.length > 0) {
+        const sum = values.reduce((a, b) => a + b, 0);
+        summary.numericStats = {
+          field: numericField.trim(),
+          count: values.length,
+          sum,
+          average: sum / values.length,
+          min: Math.min(...values),
+          max: Math.max(...values)
+        };
+      } else {
+        summary.numericStats = { field: numericField.trim(), count: 0 };
+      }
+    }
+
+    if (typeof groupByField === 'string' && groupByField.trim()) {
+      const groups = {};
+      for (const r of records) {
+        const val = getNestedValue(r, groupByField.trim());
+        const key = val === undefined || val === null ? '__missing__' : String(val);
+        groups[key] = (groups[key] || 0) + 1;
+      }
+      summary.groups = groups;
+      summary.uniqueGroups = Object.keys(groups).length;
+    }
+
+    return summary;
+  },
+  { category: 'data' }
+);
+
+// -------------------- Restricted / Approval-Gated Tools --------------------
+
+registerTool(
+  {
+    name: 'prepare_telegram_message',
+    description: 'Prepares a Telegram notification for human approval. Does not send the message.',
+    parameters: {
+      type: 'object',
+      properties: {
+        message: {
+          type: 'string',
+          description: 'Message to be delivered to Telegram'
+        }
+      },
+      required: ['message']
+    }
+  },
+  ({ message }) => {
+    if (typeof message !== 'string' || !message.trim()) {
+      throw new ValidationError('Telegram message is required');
+    }
+    if (message.length > 4096) {
+      throw new ValidationError('Telegram message is too long');
+    }
+    return {
+      message: message.trim(),
+      status: 'pending_approval',
+      requiresApproval: true
+    };
+  },
+  {
+    category: 'notification',
+    restricted: true,
+    requiresApproval: true,
+    permittedByDefault: false
+  }
+);
+
+// -------------------- Sub-workflow Execution Tool (Restricted, recursion-limited) --------------------
+
+let subworkflowRunner = null;
+export const setSubworkflowRunner = (fn) => {
+  subworkflowRunner = fn;
+};
+
+registerTool(
+  {
+    name: 'execute_workflow',
+    description: 'Executes an authorized workflow owned by the current user, subject to recursion limits.',
+    parameters: {
+      type: 'object',
+      properties: {
+        workflowId: {
+          type: 'string',
+          description: 'ID of the workflow to execute'
+        }
+      },
+      required: ['workflowId']
+    }
+  },
+  async ({ workflowId }, context = {}) => {
+    if (typeof workflowId !== 'string' || !workflowId.trim()) {
+      throw new ValidationError('workflowId is required');
+    }
+    if (!context.userId) {
+      throw new ValidationError('User ownership context is required to execute a workflow');
+    }
+    const depth = Number(context.recursionDepth || 0);
+    const maxDepth = Number(context.maxRecursionDepth || 3);
+    if (depth >= maxDepth) {
+      throw new ValidationError(`Sub-workflow recursion limit (${maxDepth}) exceeded`);
+    }
+    if (typeof subworkflowRunner !== 'function') {
+      throw new Error('Sub-workflow runner is not configured');
+    }
+    return subworkflowRunner({
+      workflowId: workflowId.trim(),
+      userId: context.userId,
+      recursionDepth: depth + 1,
+      maxRecursionDepth: maxDepth
+    });
+  },
+  {
+    category: 'orchestration',
+    restricted: true,
+    requiresApproval: false,
+    permittedByDefault: false
+  }
+);
+
+// -------------------- Registry Accessors & Validation --------------------
+
+export const getAllToolEntries = () => Array.from(registry.values());
+
+export const tools = getAllToolEntries().map((entry) => entry.definition);
+
+export const getToolEntry = (name) => (typeof name === 'string' ? registry.get(name) || null : null);
+
+export const getDefaultPermittedToolNames = () =>
+  getAllToolEntries()
+    .filter((entry) => entry.meta.permittedByDefault && !entry.meta.restricted)
+    .map((entry) => entry.definition.name);
+
+export const listToolCatalog = () =>
+  getAllToolEntries().map((entry) => ({
+    name: entry.definition.name,
+    description: entry.definition.description,
+    parameters: entry.definition.parameters,
+    category: entry.meta.category,
+    restricted: entry.meta.restricted,
+    requiresApproval: entry.meta.requiresApproval,
+    permittedByDefault: entry.meta.permittedByDefault
+  }));
+
+/**
+ * Validates and deduplicates an allowedTools configuration before saving or running Gemini.
+ * Ensures unknown tools, empty arrays, and unauthorized restricted tools are rejected.
+ */
+export const validateAllowedTools = (allowedTools, options = {}) => {
+  const {
+    allowApprovalTools = false,
+    allowSubworkflowTool = false
+  } = options;
+
+  const selectedTools =
+    allowedTools === undefined ? getDefaultPermittedToolNames() : allowedTools;
+
+  if (!Array.isArray(selectedTools) || selectedTools.length === 0) {
+    throw new ValidationError('Agent requires a valid tools array');
+  }
+
+  const seen = new Set();
+  const uniqueTools = [];
+
+  for (const toolName of selectedTools) {
+    if (typeof toolName !== 'string' || !toolName.trim()) {
+      throw new ValidationError('Invalid or unauthorized agent tool');
+    }
+
+    const entry = registry.get(toolName);
+    if (!entry) {
+      throw new ValidationError(`Invalid or unauthorized agent tool: ${toolName}`);
+    }
+
+    if (entry.meta.restricted) {
+      const allowedViaApproval = allowApprovalTools && entry.meta.requiresApproval;
+      const allowedViaSubworkflow = allowSubworkflowTool && toolName === 'execute_workflow';
+      if (!allowedViaApproval && !allowedViaSubworkflow) {
+        throw new ValidationError(`Invalid or unauthorized agent tool: ${toolName}`);
+      }
+    }
+
+    if (!seen.has(toolName)) {
+      seen.add(toolName);
+      uniqueTools.push(toolName);
+    }
+  }
+
+  return uniqueTools;
+};
+
+export const getToolDeclarationsForNames = (toolNames) =>
+  toolNames
+    .map((name) => registry.get(name)?.definition)
+    .filter(Boolean);
+
+/**
+ * Executes a registered tool by name after checking existence and basic argument shape.
+ */
+export const executeTool = async (name, args = {}, context = {}) => {
+  const entry = registry.get(name);
+  if (!entry) {
+    throw new ValidationError('Unknown tool');
+  }
+
+  if (!args || typeof args !== 'object' || Array.isArray(args)) {
+    throw new ValidationError('Invalid tool arguments');
+  }
+
+  const result = await entry.handler(args, context);
+
+  if (!result || typeof result !== 'object') {
+    throw new Error('Invalid tool result');
+  }
+
+  if (Object.hasOwn(result, 'result') && typeof result.result === 'number' && !Number.isFinite(result.result)) {
+    throw new Error('Invalid tool result');
+  }
+
+  return result;
+};
