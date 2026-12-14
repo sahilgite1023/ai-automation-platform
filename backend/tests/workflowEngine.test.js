@@ -288,16 +288,23 @@ test('Phase C: Expanded Tool Registry & SSRF Protection', async () => {
     '("backend node.js intern" OR "ai" OR "genai intern")'
   );
 
-  // Google redirect links returned by Serper (/goto?url=...) unwrap cleanly to the direct apply URL
+  // Google redirect links returned by Serper (/goto?url=...) unwrap direct URLs or preserve https://.../goto?url=CAES... safely
   const wrappedSerper = JOB_FEED_EXTRACTORS.serper({
     organic: [
       {
         title: 'MERN Stack Intern - StartupY | Internshala',
         link: 'https://www.google.com/goto?url=https%3A%2F%2Finternshala.com%2Finternship%2Fdetail%2Fmern-123',
         snippet: 'Pune · 0-1 years'
+      },
+      {
+        title: 'Software Developer Intern at AINexTech LLP - Jobs',
+        link: 'https://www.google.com/goto?url=CAESxAEBxCJF1zYSZ05q74fDWyspjha0MockToken12345',
+        snippet: 'Mumbai · 0-1 years'
       }
     ]
   });
   assert.equal(wrappedSerper[0].source, 'Internshala');
   assert.equal(wrappedSerper[0].url, 'https://internshala.com/internship/detail/mern-123');
+  assert.equal(wrappedSerper[1].company, 'AINexTech LLP');
+  assert.ok(wrappedSerper[1].url.startsWith('https://www.google.com/goto?url=CAES'));
 });

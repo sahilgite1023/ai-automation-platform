@@ -1,5 +1,5 @@
 import { ValidationError } from '../utils/errors.js';
-import { safeFetch } from '../utils/urlSecurity.js';
+import { safeFetch, validateExternalUrl } from '../utils/urlSecurity.js';
 
 const registry = new Map();
 
@@ -352,19 +352,158 @@ const detectPortalFromUrl = (url = '', fallback = 'Web') => {
   return fallback;
 };
 
-const unwrapSerperUrl = (rawUrl) => {
+const isGoogleGotoUrl = (rawUrl = '') => {
   const str = String(rawUrl || '').trim();
-  if (!str) return str;
+  if (!str) return false;
+  if (/^CAES[A-Za-z0-9_-]{20,}$/.test(str)) return true;
+  try {
+    const parsed = new URL(str);
+    return parsed.hostname.includes('google.') && parsed.pathname === '/goto';
+  } catch {
+    return false;
+  }
+};
+
+export const unwrapSerperUrl = (rawUrl) => {
+  const str = String(rawUrl || '').trim();
+  if (!str) return '';
+  if (/^CAES[A-Za-z0-9_-]{20,}$/.test(str)) {
+    return `https://www.google.com/goto?url=${encodeURIComponent(str)}`;
+  }
   try {
     const parsed = new URL(str);
     if (parsed.hostname.includes('google.') && parsed.pathname === '/goto') {
       const target = parsed.searchParams.get('url');
-      if (target) return target;
+      // Only unwrap when ?url= already contains an actual http(s) URL (not a Tink CAES token)
+      if (target && /^https?:\/\//i.test(target)) {
+        return target;
+      }
+      return parsed.toString();
     }
   } catch {
     // Keep original URL when malformed
   }
   return str;
+};
+
+const resolveSingleGotoRedirect = async (gotoUrl) => {
+  const normalized = unwrapSerperUrl(gotoUrl);
+  if (!/^https?:\/\//i.test(normalized)) return normalized;
+  try {
+    await validateExternalUrl(normalized);
+    const res = await fetch(normalized, {
+      method: 'GET',
+      redirect: 'manual',
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(4000)
+    });
+    const location = res.headers.get('location');
+    if (location && /^https?:\/\//i.test(location) && !isGoogleGotoUrl(location)) {
+      await validateExternalUrl(location);
+      return location;
+    }
+  } catch {
+    // Keep clickable https://www.google.com/goto?url=... if upstream rejects HEAD/GET
+  }
+  return normalized;
+};
+
+const resolveSerperGotoUrls = async (rawData, headers = {}) => {
+  if (!rawData || typeof rawData !== 'object' || !Array.isArray(rawData.organic)) {
+    return rawData;
+  }
+
+  let workingData = rawData;
+  const hasGotoLinks = workingData.organic.some((item) => isGoogleGotoUrl(item?.link));
+  if (!hasGotoLinks) return workingData;
+
+  // Step 1: Try Serper's /resolve helper endpoint when /goto links appear
+  try {
+    const resolveRes = await safeFetch('https://google.serper.dev/resolve', {
+      method: 'POST',
+      headers,
+      body: workingData,
+      timeoutMs: 5000,
+      maxBytes: 512 * 1024
+    });
+    if (resolveRes?.ok && Array.isArray(resolveRes.data?.organic)) {
+      workingData = resolveRes.data;
+    }
+  } catch {
+    // Continue to direct 302 Location resolution below
+  }
+
+  // Step 2: Resolve any remaining google.com/goto?url=CAES... links via HTTP 302 Location header
+  const updatedOrganic = await Promise.all(
+    workingData.organic.map(async (item) => {
+      if (!item?.link) return item;
+      const unwrapped = unwrapSerperUrl(item.link);
+      if (!isGoogleGotoUrl(unwrapped)) {
+        return { ...item, link: unwrapped };
+      }
+      const directUrl = await resolveSingleGotoRedirect(unwrapped);
+      return { ...item, link: directUrl };
+    })
+  );
+
+  return { ...workingData, organic: updatedOrganic };
+};
+
+const TITLE_NOISE_SEGMENTS = new Set([
+  'linkedin',
+  'linkedin india',
+  'naukri',
+  'naukri.com',
+  'glassdoor',
+  'wellfound',
+  'internshala',
+  'indeed',
+  'jobs',
+  'search',
+  'serper',
+  'hiring',
+  'india',
+  'pune',
+  'mumbai',
+  'bengaluru',
+  'bangalore',
+  'delhi',
+  'hyderabad',
+  'nashik',
+  'chennai',
+  'remote'
+]);
+
+const parseSerperTitleAndCompany = (rawTitle = '', cleanUrl = '') => {
+  const portal = detectPortalFromUrl(cleanUrl, 'Web');
+  const parts = String(rawTitle || '')
+    .split(/\s+[-|–]\s+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  let title = parts[0] || String(rawTitle || '').trim();
+  let company = '';
+
+  const atMatch = title.match(/\bat\s+([^,(-]+?)(?:\s*\(|$)/i);
+  if (atMatch && atMatch[1]) {
+    company = atMatch[1].trim();
+  }
+
+  if (!company) {
+    for (let i = 1; i < parts.length; i++) {
+      const seg = parts[i];
+      if (!TITLE_NOISE_SEGMENTS.has(seg.toLowerCase())) {
+        company = seg;
+        break;
+      }
+    }
+  }
+
+  return {
+    title,
+    company: company || portal,
+    source: portal
+  };
 };
 
 export const JOB_FEED_EXTRACTORS = {
@@ -414,14 +553,14 @@ export const JOB_FEED_EXTRACTORS = {
   serper: (data) =>
     (data?.organic || []).map((item) => {
       const rawTitle = String(item.title || '').trim();
-      const parts = rawTitle.split(/\s+[-|–]\s+/);
       const cleanUrl = unwrapSerperUrl(item.link);
+      const { title, company, source } = parseSerperTitleAndCompany(rawTitle, cleanUrl);
       return {
-        title: parts[0] || rawTitle,
-        company: parts[1] || detectPortalFromUrl(cleanUrl, 'Search'),
+        title,
+        company,
         location: item.snippet?.match(/\b(Remote|India|Bengaluru|Bangalore|Mumbai|Pune|Delhi|Hyderabad|Nashik|Chennai|Noida|Gurgaon|USA|UK|Europe)\b/i)?.[0] || 'See listing',
         url: cleanUrl,
-        source: detectPortalFromUrl(cleanUrl, 'Serper'),
+        source,
         publishedAt: item.date || null
       };
     }),
@@ -748,7 +887,8 @@ registerTool(
             lastError = `HTTP ${res.status}${apiMsg ? `: ${apiMsg}` : ''}`;
             continue;
           }
-          const extracted = spec.extract(res.data);
+          const resolvedPayload = await resolveSerperGotoUrls(res.data, spec.headers);
+          const extracted = spec.extract(resolvedPayload);
           if (extracted.length > 0) {
             items = extracted;
             winningBody = candidateBody;
@@ -766,7 +906,8 @@ registerTool(
         if (items.length >= 8 && safeLimit > 10 && winningBody) {
           const p2Res = await invokeFetch({ ...winningBody, page: 2 }).catch(() => null);
           if (p2Res?.ok) {
-            items = [...items, ...spec.extract(p2Res.data)];
+            const p2Resolved = await resolveSerperGotoUrls(p2Res.data, spec.headers);
+            items = [...items, ...spec.extract(p2Resolved)];
           }
         }
 
@@ -795,6 +936,7 @@ registerTool(
           const cleanLoc = String(item.location || 'Remote').trim();
           const cleanTags = String(item.tags || '').trim();
           const cleanUrl = String(item.url).trim();
+          if (!/^https?:\/\//i.test(cleanUrl)) continue;
 
           if (!spec.skipKeywordFilter && matchTokens.length > 0) {
             const haystack = `${cleanTitle} ${cleanCompany} ${cleanTags}`.toLowerCase();
