@@ -287,4 +287,17 @@ test('Phase C: Expanded Tool Registry & SSRF Protection', async () => {
     buildSerperRoleExpr(['backend node.js intern', 'ai/genai intern']),
     '("backend node.js intern" OR "ai" OR "genai intern")'
   );
+
+  // Google redirect links returned by Serper (/goto?url=...) unwrap cleanly to the direct apply URL
+  const wrappedSerper = JOB_FEED_EXTRACTORS.serper({
+    organic: [
+      {
+        title: 'MERN Stack Intern - StartupY | Internshala',
+        link: 'https://www.google.com/goto?url=https%3A%2F%2Finternshala.com%2Finternship%2Fdetail%2Fmern-123',
+        snippet: 'Pune · 0-1 years'
+      }
+    ]
+  });
+  assert.equal(wrappedSerper[0].source, 'Internshala');
+  assert.equal(wrappedSerper[0].url, 'https://internshala.com/internship/detail/mern-123');
 });

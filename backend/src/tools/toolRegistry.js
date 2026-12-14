@@ -352,6 +352,21 @@ const detectPortalFromUrl = (url = '', fallback = 'Web') => {
   return fallback;
 };
 
+const unwrapSerperUrl = (rawUrl) => {
+  const str = String(rawUrl || '').trim();
+  if (!str) return str;
+  try {
+    const parsed = new URL(str);
+    if (parsed.hostname.includes('google.') && parsed.pathname === '/goto') {
+      const target = parsed.searchParams.get('url');
+      if (target) return target;
+    }
+  } catch {
+    // Keep original URL when malformed
+  }
+  return str;
+};
+
 export const JOB_FEED_EXTRACTORS = {
   remotive: (data) =>
     (data?.jobs || []).map((j) => ({
@@ -400,12 +415,13 @@ export const JOB_FEED_EXTRACTORS = {
     (data?.organic || []).map((item) => {
       const rawTitle = String(item.title || '').trim();
       const parts = rawTitle.split(/\s+[-|–]\s+/);
+      const cleanUrl = unwrapSerperUrl(item.link);
       return {
         title: parts[0] || rawTitle,
-        company: parts[1] || detectPortalFromUrl(item.link, 'Search'),
-        location: item.snippet?.match(/\b(Remote|India|Bengaluru|Bangalore|Mumbai|Pune|Delhi|Hyderabad|USA|UK|Europe)\b/i)?.[0] || 'See listing',
-        url: item.link,
-        source: detectPortalFromUrl(item.link, 'Serper'),
+        company: parts[1] || detectPortalFromUrl(cleanUrl, 'Search'),
+        location: item.snippet?.match(/\b(Remote|India|Bengaluru|Bangalore|Mumbai|Pune|Delhi|Hyderabad|Nashik|Chennai|Noida|Gurgaon|USA|UK|Europe)\b/i)?.[0] || 'See listing',
+        url: cleanUrl,
+        source: detectPortalFromUrl(cleanUrl, 'Serper'),
         publishedAt: item.date || null
       };
     }),
@@ -583,11 +599,11 @@ registerTool(
     ]);
 
     const portalMap = {
-      linkedin: 'site:linkedin.com/jobs',
-      naukri: 'site:naukri.com/job-listings',
-      wellfound: 'site:wellfound.com/jobs',
-      internshala: '(site:internshala.com/job OR site:internshala.com/internship)',
-      glassdoor: '(site:glassdoor.com/job-listing OR site:glassdoor.co.in/job-listing)'
+      linkedin: ['site:linkedin.com/jobs'],
+      naukri: ['site:naukri.com/job-listings'],
+      wellfound: ['site:wellfound.com/jobs'],
+      internshala: ['site:internshala.com/job', 'site:internshala.com/internship'],
+      glassdoor: ['site:glassdoor.co.in/job-listing', 'site:glassdoor.com/job-listing']
     };
     const chosenPortals = String(portals || '')
       .split(',')
@@ -599,13 +615,17 @@ registerTool(
     const sourceSpecs = [];
 
     if (serperKey) {
-      const siteFilter = effectivePortals.map((p) => portalMap[p]).join(' OR ');
+      const siteFilter = effectivePortals.flatMap((p) => portalMap[p]).join(' OR ');
       const roleExpr = buildSerperRoleExpr(keywordList);
       const expClause = buildExperienceQueryClause(cleanExp);
       const locClause =
         locTokens.length > 0 ? `(${locTokens.slice(0, 5).map((l) => `"${l}"`).join(' OR ')})` : '';
       const serperQuery = `(${siteFilter}) ${roleExpr}${expClause ? ` ${expClause}` : ''}${locClause ? ` ${locClause}` : ''}`;
       const tbs = datePosted === 'month' ? 'qdr:m' : datePosted === 'week' ? 'qdr:w' : 'qdr:d';
+      const prefersIndia = locTokens.some((l) =>
+        ['india', 'pune', 'mumbai', 'bengaluru', 'bangalore', 'delhi', 'hyderabad', 'nashik', 'chennai', 'noida', 'gurgaon'].includes(l)
+      );
+      const glParam = prefersIndia ? { gl: 'in' } : {};
 
       sourceSpecs.push({
         name: 'Serper (Portals)',
@@ -616,16 +636,14 @@ registerTool(
           'X-API-KEY': serperKey,
           'Content-Type': 'application/json'
         },
-        body: { q: serperQuery, num: 30, tbs },
+        // Serper standard num=10 works reliably across plans (Google deprecated large num values like 30/100)
+        body: { q: serperQuery, num: 10, tbs, ...glParam },
         fallbackBodies: [
-          // Fallback 1: broaden 24h Google index window to past week (most job boards take >24h to get crawled)
-          ...(tbs === 'qdr:d'
-            ? [{ q: serperQuery, num: 30, tbs: 'qdr:w' }]
-            : []),
-          // Fallback 2: drop strict experience clause over past week while keeping portals + roles + locations
+          ...(tbs === 'qdr:d' ? [{ q: serperQuery, num: 10, tbs: 'qdr:w', ...glParam }] : []),
           ...(expClause
-            ? [{ q: `(${siteFilter}) ${roleExpr}${locClause ? ` ${locClause}` : ''}`, num: 30, tbs: tbs === 'qdr:m' ? 'qdr:m' : 'qdr:w' }]
-            : [])
+            ? [{ q: `(${siteFilter}) ${roleExpr}${locClause ? ` ${locClause}` : ''}`, num: 10, tbs: tbs === 'qdr:m' ? 'qdr:m' : 'qdr:w', ...glParam }]
+            : []),
+          { q: `(${siteFilter}) ${roleExpr}`, num: 10, ...glParam }
         ],
         skipKeywordFilter: true,
         skipLocationFilter: true,
@@ -667,7 +685,7 @@ registerTool(
     sourceSpecs.push(
       {
         name: 'Remotive',
-        url: `https://remotive.com/api/remote-jobs${simpleTag ? `?search=${encodeURIComponent(simpleTag)}` : '?limit=60'}`,
+        url: 'https://remotive.com/api/remote-jobs?limit=100',
         method: 'GET',
         skipKeywordFilter: false,
         extract: JOB_FEED_EXTRACTORS.remotive
@@ -697,37 +715,62 @@ registerTool(
 
     const settled = await Promise.allSettled(
       sourceSpecs.map(async (spec) => {
-        const res = await safeFetch(spec.url, {
-          method: spec.method || 'GET',
-          headers: spec.headers || {},
-          body: spec.body,
-          timeoutMs: 10000,
-          maxBytes: 512 * 1024
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        let items = spec.extract(res.data);
-        let fallbackUsed = false;
+        const invokeFetch = (bodyPayload) =>
+          safeFetch(spec.url, {
+            method: spec.method || 'GET',
+            headers: spec.headers || {},
+            body: bodyPayload,
+            timeoutMs: 10000,
+            maxBytes: 512 * 1024
+          });
 
-        if (spec.isSerper && items.length === 0 && Array.isArray(spec.fallbackBodies)) {
-          for (const fbBody of spec.fallbackBodies) {
-            const fbRes = await safeFetch(spec.url, {
-              method: spec.method || 'POST',
-              headers: spec.headers || {},
-              body: fbBody,
-              timeoutMs: 10000,
-              maxBytes: 512 * 1024
-            }).catch(() => null);
-            if (fbRes?.ok) {
-              const fbItems = spec.extract(fbRes.data);
-              if (fbItems.length > 0) {
-                items = fbItems;
-                fallbackUsed = true;
-                break;
-              }
-            }
+        if (!spec.isSerper) {
+          const res = await invokeFetch(spec.body);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return { spec, items: spec.extract(res.data), fallbackUsed: false };
+        }
+
+        // For Serper, try primary query first, then automatically fall back across looser windows/queries on HTTP 4xx or 0 hits
+        const attempts = [spec.body, ...(Array.isArray(spec.fallbackBodies) ? spec.fallbackBodies : [])];
+        let lastError = null;
+        let winningBody = null;
+        let items = [];
+
+        for (let idx = 0; idx < attempts.length; idx++) {
+          const candidateBody = attempts[idx];
+          const res = await invokeFetch(candidateBody).catch((err) => {
+            lastError = err.message;
+            return null;
+          });
+          if (!res) continue;
+          if (!res.ok) {
+            const apiMsg = typeof res.data === 'object' ? res.data?.message || res.data?.error : '';
+            lastError = `HTTP ${res.status}${apiMsg ? `: ${apiMsg}` : ''}`;
+            continue;
+          }
+          const extracted = spec.extract(res.data);
+          if (extracted.length > 0) {
+            items = extracted;
+            winningBody = candidateBody;
+            lastError = null;
+            break;
+          }
+          winningBody = candidateBody;
+        }
+
+        if (items.length === 0 && lastError) {
+          throw new Error(lastError);
+        }
+
+        // Fetch page 2 (next 10 results) when page 1 succeeded strongly so Telegram gets rich portal coverage
+        if (items.length >= 8 && safeLimit > 10 && winningBody) {
+          const p2Res = await invokeFetch({ ...winningBody, page: 2 }).catch(() => null);
+          if (p2Res?.ok) {
+            items = [...items, ...spec.extract(p2Res.data)];
           }
         }
 
+        const fallbackUsed = Boolean(winningBody && winningBody !== spec.body);
         return { spec, items, fallbackUsed };
       })
     );
