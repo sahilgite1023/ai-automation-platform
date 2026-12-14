@@ -438,13 +438,14 @@ Complete the user's instruction.`;
     }
 
     case 'telegram': {
-      const { message, credentialId } = node.data || {};
+      const { message, credentialId, fitToTelegramLimit = true } = node.data || {};
       const resolvedTemplate = typeof message === 'string' && message.includes('{{')
         ? interpolateTemplate(message, input)
         : message;
 
       const finalMessage =
         resolvedTemplate ||
+        input?.telegramSafeDigest ||
         input?.text ||
         input?.data?.analysis ||
         input?.message ||
@@ -466,7 +467,10 @@ Complete the user's instruction.`;
         throw new ValidationError('No authorized Telegram credential configured for this user');
       }
 
-      return sendTelegramMessage(finalMessage, telegramCreds);
+      return sendTelegramMessage(finalMessage, telegramCreds, {
+        fitToLimit: Boolean(fitToTelegramLimit),
+        disableWebPagePreview: true
+      });
     }
 
     case 'autonomousAgent': {

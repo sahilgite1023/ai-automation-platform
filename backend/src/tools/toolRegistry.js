@@ -341,6 +341,190 @@ registerTool(
   { category: 'http' }
 );
 
+registerTool(
+  {
+    name: 'fetch_job_openings',
+    description:
+      'Fetches latest job openings across public job feeds (Remotive, Arbeitnow, Himalayas, Jobicy), deduplicates, preserves original apply URLs, and packs the maximum complete entries that fit into Telegram 4096-character limit.',
+    parameters: {
+      type: 'object',
+      properties: {
+        keywords: {
+          type: 'string',
+          description: 'Comma-separated role or skill keywords (e.g., "react,node,software engineer,intern")'
+        },
+        location: {
+          type: 'string',
+          description: 'Optional location filter (e.g., "remote", "india", "usa")'
+        },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 100,
+          description: 'Maximum number of matched jobs to return (default 50)'
+        }
+      }
+    }
+  },
+  async ({ keywords = '', location = '', limit = 50 } = {}) => {
+    const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 100);
+    const keywordList = String(keywords || '')
+      .split(',')
+      .map((k) => k.trim().toLowerCase())
+      .filter(Boolean);
+    const locFilter = String(location || '').trim().toLowerCase();
+    const primaryQuery = keywordList[0] || '';
+
+    const sourceSpecs = [
+      {
+        name: 'Remotive',
+        url: `https://remotive.com/api/remote-jobs${primaryQuery ? `?search=${encodeURIComponent(primaryQuery)}` : ''}`,
+        extract: (data) =>
+          (data?.jobs || []).map((j) => ({
+            title: j.title,
+            company: j.company_name,
+            location: j.candidate_required_location || 'Remote',
+            url: j.url,
+            source: 'Remotive',
+            publishedAt: j.publication_date || null
+          }))
+      },
+      {
+        name: 'Arbeitnow',
+        url: 'https://www.arbeitnow.com/api/job-board-api',
+        extract: (data) =>
+          (data?.data || []).map((j) => ({
+            title: j.title,
+            company: j.company_name,
+            location: j.location || (j.remote ? 'Remote' : ''),
+            url: j.url,
+            source: 'Arbeitnow',
+            publishedAt: j.created_at ? new Date(j.created_at * 1000).toISOString() : null
+          }))
+      },
+      {
+        name: 'Himalayas',
+        url: 'https://himalayas.app/jobs/api?limit=50',
+        extract: (data) =>
+          (data?.jobs || []).map((j) => ({
+            title: j.title,
+            company: j.companyName,
+            location: Array.isArray(j.locationRestrictions) && j.locationRestrictions.length > 0
+              ? j.locationRestrictions.join(', ')
+              : 'Remote',
+            url: j.applicationLink || j.guid,
+            source: 'Himalayas',
+            publishedAt: j.pubDate ? new Date(j.pubDate * 1000).toISOString() : null
+          }))
+      },
+      {
+        name: 'Jobicy',
+        url: `https://jobicy.com/api/v2/remote-jobs?count=50${primaryQuery ? `&tag=${encodeURIComponent(primaryQuery)}` : ''}`,
+        extract: (data) =>
+          (data?.jobs || []).map((j) => ({
+            title: j.jobTitle,
+            company: j.companyName,
+            location: j.jobGeo || 'Remote',
+            url: j.url,
+            source: 'Jobicy',
+            publishedAt: j.pubDate || null
+          }))
+      }
+    ];
+
+    const settled = await Promise.allSettled(
+      sourceSpecs.map(async (spec) => {
+        const res = await safeFetch(spec.url, {
+          method: 'GET',
+          timeoutMs: 9000,
+          maxBytes: 512 * 1024
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return { name: spec.name, items: spec.extract(res.data) };
+      })
+    );
+
+    const seenKeys = new Set();
+    const collected = [];
+    const sources = {};
+
+    for (let i = 0; i < settled.length; i++) {
+      const specName = sourceSpecs[i].name;
+      const outcome = settled[i];
+      if (outcome.status === 'fulfilled') {
+        sources[specName] = { ok: true, rawCount: outcome.value.items.length };
+        for (const item of outcome.value.items) {
+          if (!item?.title || !item?.url) continue;
+          const cleanTitle = String(item.title).trim();
+          const cleanCompany = String(item.company || 'Unknown').trim();
+          const cleanLoc = String(item.location || 'Remote').trim();
+          const cleanUrl = String(item.url).trim();
+
+          if (keywordList.length > 0) {
+            const haystack = `${cleanTitle} ${cleanCompany}`.toLowerCase();
+            if (!keywordList.some((kw) => haystack.includes(kw))) continue;
+          }
+          if (locFilter && !cleanLoc.toLowerCase().includes(locFilter)) {
+            continue;
+          }
+
+          const dedupKey = `${cleanTitle.toLowerCase()}|${cleanCompany.toLowerCase()}`;
+          if (seenKeys.has(dedupKey) || seenKeys.has(cleanUrl)) continue;
+          seenKeys.add(dedupKey);
+          seenKeys.add(cleanUrl);
+
+          collected.push({
+            title: cleanTitle,
+            company: cleanCompany,
+            location: cleanLoc,
+            source: item.source,
+            url: cleanUrl,
+            publishedAt: item.publishedAt
+          });
+        }
+      } else {
+        sources[specName] = { ok: false, error: outcome.reason?.message || 'Unavailable' };
+      }
+    }
+
+    const jobs = collected.slice(0, safeLimit);
+
+    // Pack maximum complete compact entries (keeping original URLs intact) within Telegram's 4096-char cap
+    const header = `Latest Job Openings (${new Date().toISOString().slice(0, 10)})`;
+    let digest = header;
+    let packedCount = 0;
+
+    for (let idx = 0; idx < jobs.length; idx++) {
+      const j = jobs[idx];
+      const shortTitle = j.title.length > 52 ? `${j.title.slice(0, 49)}...` : j.title;
+      const shortCompany = j.company.length > 26 ? `${j.company.slice(0, 23)}...` : j.company;
+      const shortLoc = j.location.length > 20 ? `${j.location.slice(0, 17)}...` : j.location;
+      const entry = `\n\n${idx + 1}. ${shortTitle} @ ${shortCompany} (${shortLoc})\n${j.url}`;
+      if (digest.length + entry.length <= 4050) {
+        digest += entry;
+        packedCount += 1;
+      } else {
+        break;
+      }
+    }
+
+    if (jobs.length === 0) {
+      digest = `${header}\n\nNo matching openings found for the current filters.`;
+    }
+
+    return {
+      totalMatched: collected.length,
+      returnedCount: jobs.length,
+      packedForTelegramCount: packedCount,
+      telegramCharCount: digest.length,
+      sources,
+      jobs,
+      telegramSafeDigest: digest
+    };
+  },
+  { category: 'http' }
+);
+
 // -------------------- JSON, Filter, Text & Dataset Tools --------------------
 
 registerTool(

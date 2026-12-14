@@ -549,16 +549,26 @@ export default function NodeConfigPanel({ node, onChange, onDelete }) {
         )}
 
         {node.type === 'telegram' && (
-          <div>
-            <label className={labelCls}>Message (optional, supports {'{{field}}'})</label>
-            <textarea
-              rows={4}
-              value={data.message ?? ''}
-              onChange={(e) => updateField('message', e.target.value)}
-              placeholder="Leave blank to forward upstream text or analysis..."
-              className={inputCls}
-            />
-          </div>
+          <>
+            <div>
+              <label className={labelCls}>Message (optional, supports {'{{field}}'})</label>
+              <textarea
+                rows={4}
+                value={data.message ?? ''}
+                onChange={(e) => updateField('message', e.target.value)}
+                placeholder="Leave blank to forward upstream text, digest, or analysis..."
+                className={inputCls}
+              />
+            </div>
+            <label className="flex items-center justify-between gap-2 rounded-lg border border-borderc bg-surface-0 px-3 py-2 text-xs cursor-pointer">
+              <span className="text-zinc-300">Auto-fit to Telegram 4096-char limit</span>
+              <input
+                type="checkbox"
+                checked={data.fitToTelegramLimit ?? true}
+                onChange={(e) => updateField('fitToTelegramLimit', e.target.checked)}
+              />
+            </label>
+          </>
         )}
 
         {!def.isTrigger && (

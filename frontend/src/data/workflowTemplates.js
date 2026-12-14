@@ -246,5 +246,49 @@ export const WORKFLOW_TEMPLATES = [
       { id: 'e2-3', source: 'n2', target: 'n3' },
       { id: 'e3-4', source: 'n3', target: 'n4' }
     ]
+  },
+  {
+    id: 'daily-job-digest',
+    name: 'Daily Autonomous Job Digest',
+    description: 'Fetches latest openings across public job APIs, keeps original apply links, and sends the maximum entries fitting Telegram 4096-char limit.',
+    category: 'Autonomous AI',
+    schedule: { enabled: false, cronExpression: '0 9 * * *', timezone: 'Asia/Kolkata' },
+    nodes: [
+      {
+        id: 'n1',
+        type: 'scheduleTrigger',
+        position: { x: 60, y: 180 },
+        data: { label: 'Daily 9AM IST', cronExpression: '0 9 * * *', timezone: 'Asia/Kolkata' }
+      },
+      {
+        id: 'n2',
+        type: 'autonomousAgent',
+        position: { x: 370, y: 180 },
+        data: {
+          label: 'Job Digest Agent',
+          prompt:
+            'Call fetch_job_openings with keywords "software engineer,react,node,developer" and limit 50. Return ONLY the exact telegramSafeDigest string from the tool result so every original apply link is preserved and fits inside Telegram 4096 characters.',
+          allowedTools: ['fetch_job_openings', 'get_current_datetime'],
+          maxIterations: 4,
+          maxToolCalls: 6,
+          timeoutMs: 35000,
+          includePreviousContext: false
+        }
+      },
+      {
+        id: 'n3',
+        type: 'telegram',
+        position: { x: 700, y: 180 },
+        data: {
+          label: 'Send Telegram Digest',
+          message: '',
+          fitToTelegramLimit: true
+        }
+      }
+    ],
+    edges: [
+      { id: 'e1-2', source: 'n1', target: 'n2' },
+      { id: 'e2-3', source: 'n2', target: 'n3' }
+    ]
   }
 ];

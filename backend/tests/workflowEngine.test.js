@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { executeWorkflow, getExecutionOrder } from '../src/services/workflowEngine.js';
-import { executeTool } from '../src/tools/toolRegistry.js';
+import { executeTool, getDefaultPermittedToolNames } from '../src/tools/toolRegistry.js';
+import { fitTelegramMessage, TELEGRAM_MAX_LENGTH } from '../src/services/telegramService.js';
 import { validateExternalUrl } from '../src/utils/urlSecurity.js';
 
 test('Phase C & D: Topological sort, circular dependency detection, and invalid edges', async () => {
@@ -169,4 +170,18 @@ test('Phase C: Expanded Tool Registry & SSRF Protection', async () => {
   await assert.rejects(() => validateExternalUrl('http://localhost:5000/api'), /internal|restricted/i);
   await assert.rejects(() => validateExternalUrl('file:///etc/passwd'), /HTTP and HTTPS/i);
   await assert.rejects(() => validateExternalUrl('https://user:pass@example.com'), /embedded credentials/i);
+
+  // Telegram packing & fetch_job_openings registration checks
+  assert.ok(getDefaultPermittedToolNames().includes('fetch_job_openings'));
+
+  const entries = Array.from({ length: 60 }, (_, i) =>
+    `${i + 1}. Software Engineer @ Acme-${i + 1} (Remote)\nhttps://jobs.example.com/opening/${i + 1}?ref=original`
+  ).join('\n\n');
+  const fitted = fitTelegramMessage(entries, TELEGRAM_MAX_LENGTH);
+  assert.equal(fitted.truncated, true);
+  assert.ok(fitted.text.length <= TELEGRAM_MAX_LENGTH);
+  // Ensure every included URL is complete and not cut mid-query
+  const includedUrls = fitted.text.match(/https:\/\/jobs\.example\.com\/opening\/\d+\?ref=original/g) || [];
+  assert.ok(includedUrls.length >= 25);
+  assert.ok(!fitted.text.includes('?ref=orig\n'));
 });
