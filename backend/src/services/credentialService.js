@@ -3,7 +3,7 @@ import Credential from '../models/Credential.js';
 import { buildMaskedPreview, decryptSecret, encryptSecret } from '../utils/encryption.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 
-const SUPPORTED_PROVIDERS = ['telegram', 'gemini', 'http_header', 'webhook', 'custom'];
+const SUPPORTED_PROVIDERS = ['telegram', 'gemini', 'serper', 'serpapi', 'jsearch', 'http_header', 'webhook', 'custom'];
 
 const validateProviderData = (provider, data) => {
   if (!SUPPORTED_PROVIDERS.includes(provider)) {
@@ -23,9 +23,9 @@ const validateProviderData = (provider, data) => {
     if (!String(data.chatId).trim()) {
       throw new ValidationError('Telegram credential requires a valid chatId');
     }
-  } else if (provider === 'gemini') {
+  } else if (['gemini', 'serper', 'serpapi', 'jsearch'].includes(provider)) {
     if (typeof data.apiKey !== 'string' || !data.apiKey.trim()) {
-      throw new ValidationError('Gemini credential requires a valid apiKey');
+      throw new ValidationError(`${provider} credential requires a valid apiKey`);
     }
   }
 };

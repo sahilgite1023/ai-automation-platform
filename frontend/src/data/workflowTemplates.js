@@ -250,7 +250,7 @@ export const WORKFLOW_TEMPLATES = [
   {
     id: 'daily-job-digest',
     name: 'Daily Autonomous Job Digest',
-    description: 'Fetches latest openings across public job APIs, keeps original apply links, and sends the maximum entries fitting Telegram 4096-char limit.',
+    description: 'Fetches latest openings via public APIs + Serper.dev / SerpAPI / JSearch (if configured in Settings), keeps original links, and packs the max fitting Telegram.',
     category: 'Autonomous AI',
     schedule: { enabled: false, cronExpression: '0 9 * * *', timezone: 'Asia/Kolkata' },
     nodes: [
@@ -267,7 +267,7 @@ export const WORKFLOW_TEMPLATES = [
         data: {
           label: 'Job Digest Agent',
           prompt:
-            'Call fetch_job_openings with keywords "software engineer,react,node,developer" and limit 50. Return ONLY the exact telegramSafeDigest string from the tool result so every original apply link is preserved and fits inside Telegram 4096 characters.',
+            'Call fetch_job_openings with keywords "software engineer,react,node,developer", datePosted "today", and limit 50. Return ONLY the exact telegramSafeDigest string from the tool result so every original apply link is preserved and fits inside Telegram 4096 characters.',
           allowedTools: ['fetch_job_openings', 'get_current_datetime'],
           maxIterations: 4,
           maxToolCalls: 6,

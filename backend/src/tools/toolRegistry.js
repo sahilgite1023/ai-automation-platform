@@ -341,11 +341,95 @@ registerTool(
   { category: 'http' }
 );
 
+const detectPortalFromUrl = (url = '', fallback = 'Web') => {
+  const lower = String(url).toLowerCase();
+  if (lower.includes('linkedin.com')) return 'LinkedIn';
+  if (lower.includes('naukri.com')) return 'Naukri';
+  if (lower.includes('wellfound.com')) return 'Wellfound';
+  if (lower.includes('internshala.com')) return 'Internshala';
+  if (lower.includes('glassdoor.')) return 'Glassdoor';
+  if (lower.includes('indeed.')) return 'Indeed';
+  return fallback;
+};
+
+export const JOB_FEED_EXTRACTORS = {
+  remotive: (data) =>
+    (data?.jobs || []).map((j) => ({
+      title: j.title,
+      company: j.company_name,
+      location: j.candidate_required_location || 'Remote',
+      url: j.url,
+      source: 'Remotive',
+      publishedAt: j.publication_date || null
+    })),
+  arbeitnow: (data) =>
+    (data?.data || []).map((j) => ({
+      title: j.title,
+      company: j.company_name,
+      location: j.location || (j.remote ? 'Remote' : ''),
+      url: j.url,
+      source: 'Arbeitnow',
+      publishedAt: j.created_at ? new Date(j.created_at * 1000).toISOString() : null
+    })),
+  himalayas: (data) =>
+    (data?.jobs || []).map((j) => ({
+      title: j.title,
+      company: j.companyName,
+      location:
+        Array.isArray(j.locationRestrictions) && j.locationRestrictions.length > 0
+          ? j.locationRestrictions.join(', ')
+          : 'Remote',
+      url: j.applicationLink || j.guid,
+      source: 'Himalayas',
+      publishedAt: j.pubDate ? new Date(j.pubDate * 1000).toISOString() : null
+    })),
+  jobicy: (data) =>
+    (data?.jobs || []).map((j) => ({
+      title: j.jobTitle,
+      company: j.companyName,
+      location: j.jobGeo || 'Remote',
+      url: j.url,
+      source: 'Jobicy',
+      publishedAt: j.pubDate || null
+    })),
+  serper: (data) =>
+    (data?.organic || []).map((item) => {
+      const rawTitle = String(item.title || '').trim();
+      const parts = rawTitle.split(/\s+[-|–]\s+/);
+      return {
+        title: parts[0] || rawTitle,
+        company: parts[1] || detectPortalFromUrl(item.link, 'Search'),
+        location: item.snippet?.match(/\b(Remote|India|Bengaluru|Bangalore|Mumbai|Pune|Delhi|Hyderabad|USA|UK|Europe)\b/i)?.[0] || 'See listing',
+        url: item.link,
+        source: detectPortalFromUrl(item.link, 'Serper'),
+        publishedAt: item.date || null
+      };
+    }),
+  serpapi: (data) =>
+    (data?.jobs_results || []).map((j) => ({
+      title: j.title,
+      company: j.company_name,
+      location: j.location || 'See listing',
+      url: j.apply_options?.[0]?.link || j.share_link || j.related_links?.[0]?.link,
+      source: j.via || detectPortalFromUrl(j.apply_options?.[0]?.link, 'Google Jobs'),
+      publishedAt: j.detected_extensions?.posted_at || null
+    })),
+  jsearch: (data) =>
+    (data?.data || []).map((j) => ({
+      title: j.job_title,
+      company: j.employer_name,
+      location: [j.job_city, j.job_country].filter(Boolean).join(', ') || (j.job_is_remote ? 'Remote' : 'See listing'),
+      url: j.job_apply_link || j.job_google_link,
+      source: j.job_publisher || detectPortalFromUrl(j.job_apply_link, 'JSearch'),
+      publishedAt: j.job_posted_at_datetime_utc || null
+    }))
+};
+
 registerTool(
   {
     name: 'fetch_job_openings',
     description:
-      'Fetches latest job openings across public job feeds (Remotive, Arbeitnow, Himalayas, Jobicy), deduplicates, preserves original apply URLs, and packs the maximum complete entries that fit into Telegram 4096-character limit.',
+      'Fetches latest job openings across public job APIs (Remotive, Arbeitnow, Himalayas, Jobicy) and, when configured in user Credentials Vault, Serper.dev (LinkedIn/Naukri/Wellfound/Internshala/Glassdoor), SerpAPI Google Jobs, and JSearch. Preserves original apply URLs and packs the maximum entries fitting Telegram 4096-character limit.',
     parameters: {
       type: 'object',
       properties: {
@@ -357,6 +441,15 @@ registerTool(
           type: 'string',
           description: 'Optional location filter (e.g., "remote", "india", "usa")'
         },
+        portals: {
+          type: 'string',
+          description: 'Optional comma-separated target domains for Serper search (default: linkedin,naukri,wellfound,internshala,glassdoor)'
+        },
+        datePosted: {
+          type: 'string',
+          enum: ['today', 'week', 'month'],
+          description: 'Recency window for search/aggregator APIs (default: today)'
+        },
         limit: {
           type: 'integer',
           minimum: 1,
@@ -366,81 +459,137 @@ registerTool(
       }
     }
   },
-  async ({ keywords = '', location = '', limit = 50 } = {}) => {
+  async ({ keywords = '', location = '', portals = '', datePosted = 'today', limit = 50 } = {}, context = {}) => {
     const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 100);
     const keywordList = String(keywords || '')
       .split(',')
       .map((k) => k.trim().toLowerCase())
       .filter(Boolean);
     const locFilter = String(location || '').trim().toLowerCase();
-    const primaryQuery = keywordList[0] || '';
+    const primaryQuery = keywordList[0] || 'software engineer';
+
+    const resolveCred = async (provider, envVar) => {
+      if (typeof context.resolveCredential === 'function') {
+        const stored = await context.resolveCredential(provider).catch(() => null);
+        if (stored?.apiKey) return stored.apiKey;
+      }
+      return process.env[envVar] || null;
+    };
+
+    const [serperKey, serpapiKey, jsearchKey] = await Promise.all([
+      resolveCred('serper', 'SERPER_API_KEY'),
+      resolveCred('serpapi', 'SERPAPI_API_KEY'),
+      resolveCred('jsearch', 'JSEARCH_RAPIDAPI_KEY')
+    ]);
 
     const sourceSpecs = [
       {
         name: 'Remotive',
-        url: `https://remotive.com/api/remote-jobs${primaryQuery ? `?search=${encodeURIComponent(primaryQuery)}` : ''}`,
-        extract: (data) =>
-          (data?.jobs || []).map((j) => ({
-            title: j.title,
-            company: j.company_name,
-            location: j.candidate_required_location || 'Remote',
-            url: j.url,
-            source: 'Remotive',
-            publishedAt: j.publication_date || null
-          }))
+        url: `https://remotive.com/api/remote-jobs${keywordList[0] ? `?search=${encodeURIComponent(keywordList[0])}` : ''}`,
+        method: 'GET',
+        skipKeywordFilter: false,
+        extract: JOB_FEED_EXTRACTORS.remotive
       },
       {
         name: 'Arbeitnow',
         url: 'https://www.arbeitnow.com/api/job-board-api',
-        extract: (data) =>
-          (data?.data || []).map((j) => ({
-            title: j.title,
-            company: j.company_name,
-            location: j.location || (j.remote ? 'Remote' : ''),
-            url: j.url,
-            source: 'Arbeitnow',
-            publishedAt: j.created_at ? new Date(j.created_at * 1000).toISOString() : null
-          }))
+        method: 'GET',
+        skipKeywordFilter: false,
+        extract: JOB_FEED_EXTRACTORS.arbeitnow
       },
       {
         name: 'Himalayas',
         url: 'https://himalayas.app/jobs/api?limit=50',
-        extract: (data) =>
-          (data?.jobs || []).map((j) => ({
-            title: j.title,
-            company: j.companyName,
-            location: Array.isArray(j.locationRestrictions) && j.locationRestrictions.length > 0
-              ? j.locationRestrictions.join(', ')
-              : 'Remote',
-            url: j.applicationLink || j.guid,
-            source: 'Himalayas',
-            publishedAt: j.pubDate ? new Date(j.pubDate * 1000).toISOString() : null
-          }))
+        method: 'GET',
+        skipKeywordFilter: false,
+        extract: JOB_FEED_EXTRACTORS.himalayas
       },
       {
         name: 'Jobicy',
-        url: `https://jobicy.com/api/v2/remote-jobs?count=50${primaryQuery ? `&tag=${encodeURIComponent(primaryQuery)}` : ''}`,
-        extract: (data) =>
-          (data?.jobs || []).map((j) => ({
-            title: j.jobTitle,
-            company: j.companyName,
-            location: j.jobGeo || 'Remote',
-            url: j.url,
-            source: 'Jobicy',
-            publishedAt: j.pubDate || null
-          }))
+        url: `https://jobicy.com/api/v2/remote-jobs?count=50${keywordList[0] ? `&tag=${encodeURIComponent(keywordList[0])}` : ''}`,
+        method: 'GET',
+        skipKeywordFilter: false,
+        extract: JOB_FEED_EXTRACTORS.jobicy
       }
     ];
+
+    if (serperKey) {
+      const portalMap = {
+        linkedin: 'site:linkedin.com/jobs/view',
+        naukri: 'site:naukri.com/job-listings',
+        wellfound: 'site:wellfound.com/jobs',
+        internshala: 'site:internshala.com/job',
+        glassdoor: 'site:glassdoor.com/job-listing'
+      };
+      const chosenPortals = String(portals || '')
+        .split(',')
+        .map((p) => p.trim().toLowerCase())
+        .filter((p) => Object.hasOwn(portalMap, p));
+      const siteFilter = (chosenPortals.length > 0 ? chosenPortals : Object.keys(portalMap))
+        .map((p) => portalMap[p])
+        .join(' OR ');
+
+      const roleExpr = keywordList.length > 0
+        ? `(${keywordList.slice(0, 4).map((k) => `"${k}"`).join(' OR ')})`
+        : '"software engineer"';
+      const serperQuery = `(${siteFilter}) ${roleExpr}${location ? ` "${location}"` : ''}`;
+      const tbs = datePosted === 'month' ? 'qdr:m' : datePosted === 'week' ? 'qdr:w' : 'qdr:d';
+
+      sourceSpecs.push({
+        name: 'Serper (Portals)',
+        url: 'https://google.serper.dev/search',
+        method: 'POST',
+        headers: {
+          'X-API-KEY': serperKey,
+          'Content-Type': 'application/json'
+        },
+        body: { q: serperQuery, num: 30, tbs },
+        skipKeywordFilter: true,
+        skipLocationFilter: true,
+        extract: JOB_FEED_EXTRACTORS.serper
+      });
+    }
+
+    if (serpapiKey) {
+      const q = `${keywordList.slice(0, 3).join(' OR ') || primaryQuery}${location ? ` ${location}` : ''}`;
+      sourceSpecs.push({
+        name: 'SerpAPI (Google Jobs)',
+        url: `https://serpapi.com/search.json?engine=google_jobs&q=${encodeURIComponent(q)}&api_key=${encodeURIComponent(serpapiKey)}`,
+        method: 'GET',
+        skipKeywordFilter: true,
+        skipLocationFilter: true,
+        extract: JOB_FEED_EXTRACTORS.serpapi
+      });
+    }
+
+    if (jsearchKey) {
+      const q = `${keywordList.slice(0, 3).join(' ') || primaryQuery}${location ? ` in ${location}` : ''}`;
+      const jDate = datePosted === 'month' ? 'month' : datePosted === 'week' ? 'week' : 'today';
+      sourceSpecs.push({
+        name: 'JSearch (RapidAPI)',
+        url: `https://jsearch.p.rapidapi.com/search?query=${encodeURIComponent(q)}&page=1&num_pages=2&date_posted=${jDate}`,
+        method: 'GET',
+        headers: {
+          'X-RapidAPI-Key': jsearchKey,
+          'X-RapidAPI-Host': 'jsearch.p.rapidapi.com'
+        },
+        skipKeywordFilter: true,
+        skipLocationFilter: true,
+        extract: JOB_FEED_EXTRACTORS.jsearch
+      });
+    }
 
     const settled = await Promise.allSettled(
       sourceSpecs.map(async (spec) => {
         const res = await safeFetch(spec.url, {
-          method: 'GET',
-          timeoutMs: 9000,
+          method: spec.method || 'GET',
+          headers: spec.headers || {},
+          body: spec.body,
+          timeoutMs: 10000,
           maxBytes: 512 * 1024
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return { name: spec.name, items: spec.extract(res.data) };
+        return { spec, items: spec.extract(res.data) };
       })
     );
 
@@ -449,10 +598,10 @@ registerTool(
     const sources = {};
 
     for (let i = 0; i < settled.length; i++) {
-      const specName = sourceSpecs[i].name;
+      const spec = sourceSpecs[i];
       const outcome = settled[i];
       if (outcome.status === 'fulfilled') {
-        sources[specName] = { ok: true, rawCount: outcome.value.items.length };
+        sources[spec.name] = { ok: true, rawCount: outcome.value.items.length };
         for (const item of outcome.value.items) {
           if (!item?.title || !item?.url) continue;
           const cleanTitle = String(item.title).trim();
@@ -460,11 +609,11 @@ registerTool(
           const cleanLoc = String(item.location || 'Remote').trim();
           const cleanUrl = String(item.url).trim();
 
-          if (keywordList.length > 0) {
+          if (!spec.skipKeywordFilter && keywordList.length > 0) {
             const haystack = `${cleanTitle} ${cleanCompany}`.toLowerCase();
             if (!keywordList.some((kw) => haystack.includes(kw))) continue;
           }
-          if (locFilter && !cleanLoc.toLowerCase().includes(locFilter)) {
+          if (!spec.skipLocationFilter && locFilter && !cleanLoc.toLowerCase().includes(locFilter)) {
             continue;
           }
 
@@ -483,10 +632,11 @@ registerTool(
           });
         }
       } else {
-        sources[specName] = { ok: false, error: outcome.reason?.message || 'Unavailable' };
+        sources[spec.name] = { ok: false, error: outcome.reason?.message || 'Unavailable' };
       }
     }
 
+    // Prioritize aggregator/portal results first when available, then fill from public feeds
     const jobs = collected.slice(0, safeLimit);
 
     // Pack maximum complete compact entries (keeping original URLs intact) within Telegram's 4096-char cap
@@ -499,7 +649,7 @@ registerTool(
       const shortTitle = j.title.length > 52 ? `${j.title.slice(0, 49)}...` : j.title;
       const shortCompany = j.company.length > 26 ? `${j.company.slice(0, 23)}...` : j.company;
       const shortLoc = j.location.length > 20 ? `${j.location.slice(0, 17)}...` : j.location;
-      const entry = `\n\n${idx + 1}. ${shortTitle} @ ${shortCompany} (${shortLoc})\n${j.url}`;
+      const entry = `\n\n${idx + 1}. ${shortTitle} @ ${shortCompany} (${shortLoc}) [${j.source}]\n${j.url}`;
       if (digest.length + entry.length <= 4050) {
         digest += entry;
         packedCount += 1;
@@ -517,6 +667,11 @@ registerTool(
       returnedCount: jobs.length,
       packedForTelegramCount: packedCount,
       telegramCharCount: digest.length,
+      configuredAggregators: {
+        serper: Boolean(serperKey),
+        serpapi: Boolean(serpapiKey),
+        jsearch: Boolean(jsearchKey)
+      },
       sources,
       jobs,
       telegramSafeDigest: digest

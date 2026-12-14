@@ -518,7 +518,8 @@ Complete the user's instruction.`;
         recursionDepth: context.recursionDepth || 0,
         apiKey: geminiCreds?.apiKey,
         model: node.data?.model || geminiCreds?.model,
-        aiClient: context.aiClient
+        aiClient: context.aiClient,
+        resolveCredential: context.resolveCredential
       });
 
       if (result.requiresApproval && result.pendingApprovalAction) {

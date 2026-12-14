@@ -108,9 +108,9 @@ export default function SettingsPage() {
         return;
       }
       secretPayload = { botToken: botToken.trim(), chatId: chatId.trim() };
-    } else if (credProvider === 'gemini') {
+    } else if (['gemini', 'serper', 'serpapi', 'jsearch'].includes(credProvider)) {
       if (!geminiKey.trim()) {
-        toast.error('Gemini API key is required.');
+        toast.error('API key is required.');
         return;
       }
       secretPayload = { apiKey: geminiKey.trim() };
@@ -218,6 +218,9 @@ export default function SettingsPage() {
                   >
                     <option value="telegram">Telegram Bot</option>
                     <option value="gemini">Google Gemini API</option>
+                    <option value="serper">Serper.dev (LinkedIn / Naukri / Glassdoor Search)</option>
+                    <option value="serpapi">SerpAPI (Google Jobs)</option>
+                    <option value="jsearch">JSearch (RapidAPI)</option>
                     <option value="http_header">HTTP Header</option>
                     <option value="custom">Custom</option>
                   </select>
@@ -270,17 +273,25 @@ export default function SettingsPage() {
                   </>
                 )}
 
-                {credProvider === 'gemini' && (
+                {['gemini', 'serper', 'serpapi', 'jsearch'].includes(credProvider) && (
                   <div className="sm:col-span-2">
-                    <label className="mb-1 block text-[11px] font-medium text-zinc-400">Gemini API Key</label>
+                    <label className="mb-1 block text-[11px] font-medium text-zinc-400">
+                      {credProvider === 'gemini'
+                        ? 'Gemini API Key'
+                        : credProvider === 'serper'
+                        ? 'Serper.dev X-API-KEY'
+                        : credProvider === 'serpapi'
+                        ? 'SerpAPI Key'
+                        : 'RapidAPI Key (JSearch)'}
+                    </label>
                     <div className="relative">
                       <input
                         type={showSecret ? 'text' : 'password'}
-                        name="cred_gemini_api_key"
+                        name={`cred_${credProvider}_api_key`}
                         required
                         value={geminiKey}
                         onChange={(e) => setGeminiKey(e.target.value)}
-                        placeholder="AIza..."
+                        placeholder={credProvider === 'gemini' ? 'AIza...' : 'Paste API key...'}
                         {...noAutofillProps}
                         className="w-full rounded-lg border border-borderc bg-surface-1 px-3 py-2 pr-9 font-mono text-xs focus:border-indigo-500 focus:outline-none"
                       />

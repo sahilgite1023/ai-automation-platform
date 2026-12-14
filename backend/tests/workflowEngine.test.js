@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { executeWorkflow, getExecutionOrder } from '../src/services/workflowEngine.js';
-import { executeTool, getDefaultPermittedToolNames } from '../src/tools/toolRegistry.js';
+import { executeTool, getDefaultPermittedToolNames, JOB_FEED_EXTRACTORS } from '../src/tools/toolRegistry.js';
 import { fitTelegramMessage, TELEGRAM_MAX_LENGTH } from '../src/services/telegramService.js';
 import { validateExternalUrl } from '../src/utils/urlSecurity.js';
 
@@ -184,4 +184,46 @@ test('Phase C: Expanded Tool Registry & SSRF Protection', async () => {
   const includedUrls = fitted.text.match(/https:\/\/jobs\.example\.com\/opening\/\d+\?ref=original/g) || [];
   assert.ok(includedUrls.length >= 25);
   assert.ok(!fitted.text.includes('?ref=orig\n'));
+
+  // Serper, SerpAPI Google Jobs, and JSearch extractors preserve original apply URLs & portal names
+  const serperExtracted = JOB_FEED_EXTRACTORS.serper({
+    organic: [
+      {
+        title: 'Frontend Engineer - Acme Corp | LinkedIn',
+        link: 'https://www.linkedin.com/jobs/view/123456789/',
+        snippet: 'Remote · React, Node.js'
+      }
+    ]
+  });
+  assert.equal(serperExtracted[0].source, 'LinkedIn');
+  assert.equal(serperExtracted[0].url, 'https://www.linkedin.com/jobs/view/123456789/');
+
+  const serpapiExtracted = JOB_FEED_EXTRACTORS.serpapi({
+    jobs_results: [
+      {
+        title: 'Backend Node Developer',
+        company_name: 'BetaTech',
+        location: 'Bengaluru, India',
+        via: 'via Naukri.com',
+        apply_options: [{ link: 'https://www.naukri.com/job-listings-backend-123' }]
+      }
+    ]
+  });
+  assert.equal(serpapiExtracted[0].url, 'https://www.naukri.com/job-listings-backend-123');
+  assert.equal(serpapiExtracted[0].company, 'BetaTech');
+
+  const jsearchExtracted = JOB_FEED_EXTRACTORS.jsearch({
+    data: [
+      {
+        job_title: 'Full Stack Intern',
+        employer_name: 'StartupX',
+        job_city: 'Pune',
+        job_country: 'IN',
+        job_publisher: 'Wellfound',
+        job_apply_link: 'https://wellfound.com/jobs/99999'
+      }
+    ]
+  });
+  assert.equal(jsearchExtracted[0].source, 'Wellfound');
+  assert.equal(jsearchExtracted[0].url, 'https://wellfound.com/jobs/99999');
 });

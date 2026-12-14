@@ -16,7 +16,7 @@ const credentialSchema = new mongoose.Schema(
     },
     provider: {
       type: String,
-      enum: ['telegram', 'gemini', 'http_header', 'webhook', 'custom'],
+      enum: ['telegram', 'gemini', 'serper', 'serpapi', 'jsearch', 'http_header', 'webhook', 'custom'],
       required: true
     },
     encryptedData: {

@@ -132,7 +132,8 @@ export const runAgent = async (prompt, allowedToolNames = getDefaultPermittedToo
     apiKey = null,
     model: overrideModel = null,
     aiClient = null,
-    mcpToolExecutor = null
+    mcpToolExecutor = null,
+    resolveCredential = null
   } = options;
 
   // Validate prompt BEFORE anything else
@@ -371,7 +372,8 @@ export const runAgent = async (prompt, allowedToolNames = getDefaultPermittedToo
         userId: ownerId,
         recursionDepth,
         allowedHttpDomains,
-        mcpToolExecutor
+        mcpToolExecutor,
+        resolveCredential
       });
 
       const callDuration = Date.now() - callStart;
