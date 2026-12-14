@@ -25,7 +25,7 @@ import {
 import { executionsApi, systemApi } from '../lib/api';
 import { MetricGridSkeleton, Skeleton } from '../components/Skeleton';
 import EmptyState from '../components/EmptyState';
-import { GeminiMark, HttpMark, TelegramMark } from '../components/ProviderIcons';
+import { GeminiMark, HttpMark, SerperMark, TelegramMark } from '../components/ProviderIcons';
 
 function IntegrationPill({ label, statusObj, icon: Mark }) {
   const configured = Boolean(statusObj?.configured);
@@ -254,6 +254,7 @@ export default function DashboardPage() {
             <div className="space-y-2">
               <IntegrationPill label="Google Gemini" statusObj={integrations.gemini} icon={GeminiMark} />
               <IntegrationPill label="Telegram Bot" statusObj={integrations.telegram} icon={TelegramMark} />
+              <IntegrationPill label="Serper.dev Search" statusObj={integrations.serper} icon={SerperMark} />
               <IntegrationPill label="HTTP SSRF Client" statusObj={integrations.http} icon={HttpMark} />
             </div>
           </div>

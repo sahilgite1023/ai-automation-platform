@@ -17,7 +17,7 @@ import {
 import { extractErrorMessage, mcpApi, systemApi } from '../lib/api';
 import JsonViewer from '../components/JsonViewer';
 import ConfirmDialog from '../components/ConfirmDialog';
-import { GeminiMark, HttpMark, McpMark, TelegramMark } from '../components/ProviderIcons';
+import { GeminiMark, HttpMark, McpMark, SerperMark, TelegramMark } from '../components/ProviderIcons';
 import { toast } from '../store/useToastStore';
 
 function StatusBadge({ configured, testStatus }) {
@@ -183,6 +183,15 @@ export default function IntegrationsPage() {
       info: integrations.http,
       meta: 'Private IPs, metadata hosts & redirects blocked',
       configLink: null
+    },
+    {
+      key: 'serper',
+      name: 'Serper.dev Search',
+      subtitle: 'LinkedIn, Naukri, Wellfound & Glassdoor Job Search',
+      mark: SerperMark,
+      info: integrations.serper,
+      meta: `Credential source: ${integrations.serper?.source || 'none'}`,
+      configLink: '/settings'
     }
   ];
 
@@ -196,7 +205,7 @@ export default function IntegrationsPage() {
       </div>
 
       {/* Core Provider Cards */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
         {providerCards.map((card) => {
           const Mark = card.mark;
           const info = card.info || {};

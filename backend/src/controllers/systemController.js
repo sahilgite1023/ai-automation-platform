@@ -59,6 +59,7 @@ export const getIntegrationsStatus = async (req, res, next) => {
 
     const userHasTelegram = userCredentials.some((c) => c.provider === 'telegram');
     const userHasGemini = userCredentials.some((c) => c.provider === 'gemini');
+    const userHasSerper = userCredentials.some((c) => c.provider === 'serper');
 
     const sharedTelegramAllowed =
       Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID) &&
@@ -67,6 +68,7 @@ export const getIntegrationsStatus = async (req, res, next) => {
     const geminiTest = getCachedTest(req.user._id, 'gemini');
     const telegramTest = getCachedTest(req.user._id, 'telegram');
     const httpTest = getCachedTest(req.user._id, 'http');
+    const serperTest = getCachedTest(req.user._id, 'serper');
 
     return res.status(200).json({
       integrations: {
@@ -86,6 +88,11 @@ export const getIntegrationsStatus = async (req, res, next) => {
           ssrfProtection: true,
           maxResponseBytes: 512 * 1024,
           ...httpTest
+        },
+        serper: {
+          configured: Boolean(process.env.SERPER_API_KEY) || userHasSerper,
+          source: userHasSerper ? 'user_credential' : process.env.SERPER_API_KEY ? 'environment' : 'none',
+          ...serperTest
         }
       }
     });
@@ -100,7 +107,7 @@ export const testIntegrationConnection = async (req, res, next) => {
     const userId = req.user._id.toString();
     const now = new Date().toISOString();
 
-    if (!['gemini', 'telegram', 'http'].includes(provider)) {
+    if (!['gemini', 'telegram', 'http', 'serper'].includes(provider)) {
       return res.status(400).json({ message: `Unsupported provider: ${provider}` });
     }
 
@@ -147,6 +154,27 @@ export const testIntegrationConnection = async (req, res, next) => {
         }
         ok = true;
         message = 'SSRF-guarded outbound HTTP client verified.';
+      } else if (provider === 'serper') {
+        const cred = await resolveDecryptedCredential({ ownerId: req.user._id, provider: 'serper' }).catch(() => null);
+        const apiKey = cred?.apiKey || process.env.SERPER_API_KEY;
+        if (!apiKey) {
+          throw new Error('Serper.dev API key is not configured');
+        }
+        const probe = await safeFetch('https://google.serper.dev/search', {
+          method: 'POST',
+          headers: {
+            'X-API-KEY': apiKey,
+            'Content-Type': 'application/json'
+          },
+          body: { q: 'software engineer', num: 1 },
+          timeoutMs: 8000,
+          maxBytes: 64 * 1024
+        });
+        if (!probe.ok) {
+          throw new Error(`Serper API returned status ${probe.status}`);
+        }
+        ok = true;
+        message = 'Serper.dev Google Search API verified.';
       }
     } catch (err) {
       ok = false;

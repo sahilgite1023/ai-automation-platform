@@ -59,3 +59,13 @@ export function McpMark({ className = 'h-5 w-5' }) {
     </svg>
   );
 }
+
+export function SerperMark({ className = 'h-5 w-5' }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
+      <circle cx="11" cy="11" r="6.5" stroke="#F59E0B" strokeWidth="1.7" />
+      <path d="M16 16l4.5 4.5" stroke="#F59E0B" strokeWidth="1.9" strokeLinecap="round" />
+      <circle cx="11" cy="11" r="2.2" fill="#F59E0B" fillOpacity="0.45" />
+    </svg>
+  );
+}

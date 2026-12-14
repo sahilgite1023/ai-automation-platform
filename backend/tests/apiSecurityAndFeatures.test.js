@@ -154,6 +154,8 @@ test('Phase H & Auth: RBAC, ownership enforcement, credential encryption, and ma
       assert.equal(intBody.integrations.gemini.testStatus, 'untested');
       assert.equal(intBody.integrations.http.configured, true);
       assert.equal(intBody.integrations.http.testStatus, 'untested');
+      assert.equal(intBody.integrations.serper.configured, false);
+      assert.equal(intBody.integrations.serper.testStatus, 'untested');
 
       const testGeminiRes = await fetch(`${srv.baseUrl}/api/integrations/test/gemini`, {
         method: 'POST',
@@ -163,6 +165,15 @@ test('Phase H & Auth: RBAC, ownership enforcement, credential encryption, and ma
       const testGeminiBody = await testGeminiRes.json();
       assert.equal(testGeminiBody.tested, true);
       assert.equal(testGeminiBody.testStatus, 'failed');
+
+      const testSerperRes = await fetch(`${srv.baseUrl}/api/integrations/test/serper`, {
+        method: 'POST',
+        headers: { Authorization: tokenFor(USER_A) }
+      });
+      assert.equal(testSerperRes.status, 200);
+      const testSerperBody = await testSerperRes.json();
+      assert.equal(testSerperBody.tested, true);
+      assert.equal(testSerperBody.testStatus, 'failed');
     } finally {
       Credential.find = origCredFindLocal;
       Credential.findOne = origCredFindOne;
