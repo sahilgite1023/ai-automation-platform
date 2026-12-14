@@ -82,6 +82,22 @@ export default function NodeConfigPanel({ node, onChange, onDelete }) {
           />
         </div>
 
+        {node.type === 'manualTrigger' && (
+          <div>
+            <label className={labelCls}>Default Run Prompt (Optional)</label>
+            <textarea
+              rows={3}
+              value={data.prompt ?? ''}
+              onChange={(e) => updateField('prompt', e.target.value)}
+              placeholder="e.g. Find React & Node.js developer jobs for 0-2 years experience in Remote or India"
+              className={inputCls}
+            />
+            <p className="mt-1 text-[10px] text-zinc-500">
+              Passed as userPrompt into downstream agents when triggered manually.
+            </p>
+          </div>
+        )}
+
         {node.type === 'scheduleTrigger' && (
           <>
             <div>
@@ -104,6 +120,19 @@ export default function NodeConfigPanel({ node, onChange, onDelete }) {
                 placeholder="UTC or America/New_York"
                 className={inputCls}
               />
+            </div>
+            <div>
+              <label className={labelCls}>Scheduled Task / Job Prompt (Optional)</label>
+              <textarea
+                rows={3}
+                value={data.prompt ?? ''}
+                onChange={(e) => updateField('prompt', e.target.value)}
+                placeholder="Describe target role, skills, experience level, location, and portals..."
+                className={inputCls}
+              />
+              <p className="mt-1 text-[10px] text-zinc-500">
+                Passed as userPrompt into downstream AI agents on every scheduled or manual run.
+              </p>
             </div>
           </>
         )}

@@ -29,8 +29,10 @@ import {
   Search,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
-  Undo2
+  Undo2,
+  X
 } from 'lucide-react';
 import { extractErrorMessage, workflowsApi } from '../lib/api';
 import { getNodeDefinition, NODE_CATEGORIES, NODE_DEFINITIONS } from '../data/nodeDefinitions';
@@ -108,6 +110,8 @@ function BuilderCanvas() {
   const [logsOpen, setLogsOpen] = useState(false);
   const [lastExecution, setLastExecution] = useState(null);
   const [validationState, setValidationState] = useState({ valid: true, errors: [] });
+  const [promptRunOpen, setPromptRunOpen] = useState(false);
+  const [runtimePrompt, setRuntimePrompt] = useState('');
 
   const [history, setHistory] = useState([]);
   const [future, setFuture] = useState([]);
@@ -219,7 +223,7 @@ function BuilderCanvas() {
   });
 
   const executeMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (customPrompt = null) => {
       if (isDirty) {
         await workflowsApi.update(id, {
           name: wfName.trim() || 'Untitled Workflow',
@@ -229,7 +233,10 @@ function BuilderCanvas() {
         });
         setIsDirty(false);
       }
-      return workflowsApi.execute(id);
+      const payload = typeof customPrompt === 'string' && customPrompt.trim()
+        ? { payload: { prompt: customPrompt.trim() } }
+        : undefined;
+      return workflowsApi.execute(id, payload);
     },
     onSuccess: (res) => {
       setLastExecution(res);
@@ -490,6 +497,21 @@ function BuilderCanvas() {
             {saveMutation.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
             Save
           </button>
+          <Tooltip content="Run once with a custom prompt (e.g. job & experience)" side="bottom">
+            <button
+              type="button"
+              onClick={() => {
+                const triggerNode = nodes.find((n) => n.type === 'scheduleTrigger' || n.type === 'manualTrigger');
+                setRuntimePrompt(triggerNode?.data?.prompt || '');
+                setPromptRunOpen(true);
+              }}
+              disabled={executeMutation.isPending}
+              className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2.5 py-1.5 text-xs font-medium text-indigo-300 hover:bg-indigo-500/20 disabled:opacity-50"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">Prompt Run</span>
+            </button>
+          </Tooltip>
           <button
             type="button"
             onClick={() => executeMutation.mutate()}
@@ -736,6 +758,68 @@ function BuilderCanvas() {
           />
         </aside>
       </div>
+
+      {promptRunOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-lg rounded-2xl border border-borderc bg-surface-1 p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-3 border-b border-borderc pb-3">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-indigo-400" />
+                <h3 className="text-sm font-semibold text-zinc-100">Run Workflow with Custom Prompt</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPromptRunOpen(false)}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-surface-2 hover:text-zinc-100"
+                aria-label="Close"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setPromptRunOpen(false);
+                executeMutation.mutate(runtimePrompt);
+              }}
+              className="mt-4 space-y-3"
+            >
+              <div>
+                <label className="mb-1 block text-xs font-medium text-zinc-300">
+                  Describe Job, Experience, or Task Input
+                </label>
+                <textarea
+                  rows={4}
+                  value={runtimePrompt}
+                  onChange={(e) => setRuntimePrompt(e.target.value)}
+                  placeholder="Example: Find React & Next.js developer jobs for 1-3 years experience in Pune or Remote on LinkedIn, Naukri, and Wellfound."
+                  className="w-full rounded-lg border border-borderc bg-surface-0 px-3 py-2 text-xs text-zinc-100 focus:border-indigo-500 focus:outline-none"
+                />
+                <p className="mt-1 text-[10px] text-zinc-500">
+                  Injected as <span className="font-mono text-zinc-400">userPrompt</span> for this execution without overwriting your saved trigger config.
+                </p>
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPromptRunOpen(false)}
+                  className="rounded-lg border border-borderc bg-surface-0 px-3 py-1.5 text-xs text-zinc-300 hover:bg-surface-2"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={executeMutation.isPending}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  Run with Prompt
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

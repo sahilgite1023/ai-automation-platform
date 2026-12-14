@@ -425,11 +425,48 @@ export const JOB_FEED_EXTRACTORS = {
     }))
 };
 
+export const buildExperienceQueryClause = (experience = '') => {
+  const clean = String(experience || '')
+    .replace(/["'<>]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return '';
+
+  const lower = clean.toLowerCase();
+  if (
+    /\b(fresher|freshers|entry|intern|internship|graduate)\b/.test(lower) ||
+    /\b0\s*[-–to]+\s*[12]\s*(?:yr|yrs|year|years)?\b/.test(lower)
+  ) {
+    return '("fresher" OR "entry level" OR "0-1" OR "0-2" OR "junior")';
+  }
+  return `"${clean}"`;
+};
+
+export const isExperienceMismatch = (title = '', experience = '') => {
+  const expLower = String(experience || '').toLowerCase().trim();
+  if (!expLower) return false;
+
+  const wantsJunior =
+    /\b(fresher|freshers|entry|intern|internship|graduate|junior)\b/.test(expLower) ||
+    /\b0\s*[-–to]+\s*[12]\b/.test(expLower);
+
+  if (wantsJunior) {
+    const titleLower = String(title || '').toLowerCase();
+    const isClearlySenior = /\b(senior|sr\.|staff|principal|lead|director|vp|manager|architect|head of)\b/.test(
+      titleLower
+    );
+    const mentionsJunior = /\b(junior|jr\.|intern|fresher|entry|associate|trainee)\b/.test(titleLower);
+    return isClearlySenior && !mentionsJunior;
+  }
+
+  return false;
+};
+
 registerTool(
   {
     name: 'fetch_job_openings',
     description:
-      'Fetches latest job openings across public job APIs (Remotive, Arbeitnow, Himalayas, Jobicy) and, when configured in user Credentials Vault, Serper.dev (LinkedIn/Naukri/Wellfound/Internshala/Glassdoor), SerpAPI Google Jobs, and JSearch. Preserves original apply URLs and packs the maximum entries fitting Telegram 4096-character limit.',
+      'Fetches latest job openings primarily via Serper.dev Google Search across LinkedIn, Naukri, Wellfound, Internshala, and Glassdoor (plus SerpAPI/JSearch if configured, and Remotive/Arbeitnow/Himalayas/Jobicy public feeds). Supports role keywords, experience level, location, and portal filters while preserving original apply URLs and fitting Telegram 4096-character limits.',
     parameters: {
       type: 'object',
       properties: {
@@ -437,9 +474,13 @@ registerTool(
           type: 'string',
           description: 'Comma-separated role or skill keywords (e.g., "react,node,software engineer,intern")'
         },
+        experience: {
+          type: 'string',
+          description: 'Target experience level or years (e.g., "fresher", "0-2 years", "2-5 years", "senior", "internship")'
+        },
         location: {
           type: 'string',
-          description: 'Optional location filter (e.g., "remote", "india", "usa")'
+          description: 'Optional location filter (e.g., "remote", "india", "bangalore", "usa")'
         },
         portals: {
           type: 'string',
@@ -459,12 +500,13 @@ registerTool(
       }
     }
   },
-  async ({ keywords = '', location = '', portals = '', datePosted = 'today', limit = 50 } = {}, context = {}) => {
+  async ({ keywords = '', experience = '', location = '', portals = '', datePosted = 'today', limit = 50 } = {}, context = {}) => {
     const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 100);
     const keywordList = String(keywords || '')
       .split(',')
       .map((k) => k.trim().toLowerCase())
       .filter(Boolean);
+    const cleanExp = String(experience || '').trim();
     const locFilter = String(location || '').trim().toLowerCase();
     const primaryQuery = keywordList[0] || 'software engineer';
 
@@ -482,7 +524,76 @@ registerTool(
       resolveCred('jsearch', 'JSEARCH_RAPIDAPI_KEY')
     ]);
 
-    const sourceSpecs = [
+    const portalMap = {
+      linkedin: 'site:linkedin.com/jobs/view',
+      naukri: 'site:naukri.com/job-listings',
+      wellfound: 'site:wellfound.com/jobs',
+      internshala: 'site:internshala.com/job',
+      glassdoor: 'site:glassdoor.com/job-listing'
+    };
+    const chosenPortals = String(portals || '')
+      .split(',')
+      .map((p) => p.trim().toLowerCase())
+      .filter((p) => Object.hasOwn(portalMap, p));
+    const effectivePortals = chosenPortals.length > 0 ? chosenPortals : Object.keys(portalMap);
+
+    // Put portal/search aggregators first so Serper LinkedIn/Naukri/Glassdoor jobs appear at the top of the digest
+    const sourceSpecs = [];
+
+    if (serperKey) {
+      const siteFilter = effectivePortals.map((p) => portalMap[p]).join(' OR ');
+      const roleExpr = keywordList.length > 0
+        ? `(${keywordList.slice(0, 4).map((k) => `"${k}"`).join(' OR ')})`
+        : '"software engineer"';
+      const expClause = buildExperienceQueryClause(cleanExp);
+      const serperQuery = `(${siteFilter}) ${roleExpr}${expClause ? ` ${expClause}` : ''}${location ? ` "${location}"` : ''}`;
+      const tbs = datePosted === 'month' ? 'qdr:m' : datePosted === 'week' ? 'qdr:w' : 'qdr:d';
+
+      sourceSpecs.push({
+        name: 'Serper (Portals)',
+        url: 'https://google.serper.dev/search',
+        method: 'POST',
+        headers: {
+          'X-API-KEY': serperKey,
+          'Content-Type': 'application/json'
+        },
+        body: { q: serperQuery, num: 30, tbs },
+        skipKeywordFilter: true,
+        skipLocationFilter: true,
+        extract: JOB_FEED_EXTRACTORS.serper
+      });
+    }
+
+    if (serpapiKey) {
+      const q = `${keywordList.slice(0, 3).join(' OR ') || primaryQuery}${cleanExp ? ` ${cleanExp}` : ''}${location ? ` ${location}` : ''}`;
+      sourceSpecs.push({
+        name: 'SerpAPI (Google Jobs)',
+        url: `https://serpapi.com/search.json?engine=google_jobs&q=${encodeURIComponent(q)}&api_key=${encodeURIComponent(serpapiKey)}`,
+        method: 'GET',
+        skipKeywordFilter: true,
+        skipLocationFilter: true,
+        extract: JOB_FEED_EXTRACTORS.serpapi
+      });
+    }
+
+    if (jsearchKey) {
+      const q = `${keywordList.slice(0, 3).join(' ') || primaryQuery}${cleanExp ? ` ${cleanExp}` : ''}${location ? ` in ${location}` : ''}`;
+      const jDate = datePosted === 'month' ? 'month' : datePosted === 'week' ? 'week' : 'today';
+      sourceSpecs.push({
+        name: 'JSearch (RapidAPI)',
+        url: `https://jsearch.p.rapidapi.com/search?query=${encodeURIComponent(q)}&page=1&num_pages=2&date_posted=${jDate}`,
+        method: 'GET',
+        headers: {
+          'X-RapidAPI-Key': jsearchKey,
+          'X-RapidAPI-Host': 'jsearch.p.rapidapi.com'
+        },
+        skipKeywordFilter: true,
+        skipLocationFilter: true,
+        extract: JOB_FEED_EXTRACTORS.jsearch
+      });
+    }
+
+    sourceSpecs.push(
       {
         name: 'Remotive',
         url: `https://remotive.com/api/remote-jobs${keywordList[0] ? `?search=${encodeURIComponent(keywordList[0])}` : ''}`,
@@ -511,73 +622,7 @@ registerTool(
         skipKeywordFilter: false,
         extract: JOB_FEED_EXTRACTORS.jobicy
       }
-    ];
-
-    if (serperKey) {
-      const portalMap = {
-        linkedin: 'site:linkedin.com/jobs/view',
-        naukri: 'site:naukri.com/job-listings',
-        wellfound: 'site:wellfound.com/jobs',
-        internshala: 'site:internshala.com/job',
-        glassdoor: 'site:glassdoor.com/job-listing'
-      };
-      const chosenPortals = String(portals || '')
-        .split(',')
-        .map((p) => p.trim().toLowerCase())
-        .filter((p) => Object.hasOwn(portalMap, p));
-      const siteFilter = (chosenPortals.length > 0 ? chosenPortals : Object.keys(portalMap))
-        .map((p) => portalMap[p])
-        .join(' OR ');
-
-      const roleExpr = keywordList.length > 0
-        ? `(${keywordList.slice(0, 4).map((k) => `"${k}"`).join(' OR ')})`
-        : '"software engineer"';
-      const serperQuery = `(${siteFilter}) ${roleExpr}${location ? ` "${location}"` : ''}`;
-      const tbs = datePosted === 'month' ? 'qdr:m' : datePosted === 'week' ? 'qdr:w' : 'qdr:d';
-
-      sourceSpecs.push({
-        name: 'Serper (Portals)',
-        url: 'https://google.serper.dev/search',
-        method: 'POST',
-        headers: {
-          'X-API-KEY': serperKey,
-          'Content-Type': 'application/json'
-        },
-        body: { q: serperQuery, num: 30, tbs },
-        skipKeywordFilter: true,
-        skipLocationFilter: true,
-        extract: JOB_FEED_EXTRACTORS.serper
-      });
-    }
-
-    if (serpapiKey) {
-      const q = `${keywordList.slice(0, 3).join(' OR ') || primaryQuery}${location ? ` ${location}` : ''}`;
-      sourceSpecs.push({
-        name: 'SerpAPI (Google Jobs)',
-        url: `https://serpapi.com/search.json?engine=google_jobs&q=${encodeURIComponent(q)}&api_key=${encodeURIComponent(serpapiKey)}`,
-        method: 'GET',
-        skipKeywordFilter: true,
-        skipLocationFilter: true,
-        extract: JOB_FEED_EXTRACTORS.serpapi
-      });
-    }
-
-    if (jsearchKey) {
-      const q = `${keywordList.slice(0, 3).join(' ') || primaryQuery}${location ? ` in ${location}` : ''}`;
-      const jDate = datePosted === 'month' ? 'month' : datePosted === 'week' ? 'week' : 'today';
-      sourceSpecs.push({
-        name: 'JSearch (RapidAPI)',
-        url: `https://jsearch.p.rapidapi.com/search?query=${encodeURIComponent(q)}&page=1&num_pages=2&date_posted=${jDate}`,
-        method: 'GET',
-        headers: {
-          'X-RapidAPI-Key': jsearchKey,
-          'X-RapidAPI-Host': 'jsearch.p.rapidapi.com'
-        },
-        skipKeywordFilter: true,
-        skipLocationFilter: true,
-        extract: JOB_FEED_EXTRACTORS.jsearch
-      });
-    }
+    );
 
     const settled = await Promise.allSettled(
       sourceSpecs.map(async (spec) => {
@@ -613,6 +658,9 @@ registerTool(
             const haystack = `${cleanTitle} ${cleanCompany}`.toLowerCase();
             if (!keywordList.some((kw) => haystack.includes(kw))) continue;
           }
+          if (!spec.skipKeywordFilter && cleanExp && isExperienceMismatch(cleanTitle, cleanExp)) {
+            continue;
+          }
           if (!spec.skipLocationFilter && locFilter && !cleanLoc.toLowerCase().includes(locFilter)) {
             continue;
           }
@@ -636,11 +684,13 @@ registerTool(
       }
     }
 
-    // Prioritize aggregator/portal results first when available, then fill from public feeds
+    // Prioritize aggregator/portal results first (already collected first), capped at safeLimit
     const jobs = collected.slice(0, safeLimit);
 
     // Pack maximum complete compact entries (keeping original URLs intact) within Telegram's 4096-char cap
-    const header = `Latest Job Openings (${new Date().toISOString().slice(0, 10)})`;
+    const headerParts = [`Latest Job Openings (${new Date().toISOString().slice(0, 10)})`];
+    if (cleanExp) headerParts.push(`Exp: ${cleanExp}`);
+    const header = headerParts.join(' · ');
     let digest = header;
     let packedCount = 0;
 
@@ -667,6 +717,13 @@ registerTool(
       returnedCount: jobs.length,
       packedForTelegramCount: packedCount,
       telegramCharCount: digest.length,
+      appliedFilters: {
+        keywords: keywordList,
+        experience: cleanExp || null,
+        location: location || null,
+        portals: effectivePortals,
+        datePosted
+      },
       configuredAggregators: {
         serper: Boolean(serperKey),
         serpapi: Boolean(serpapiKey),

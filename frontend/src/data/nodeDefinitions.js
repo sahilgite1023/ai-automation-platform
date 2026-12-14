@@ -169,8 +169,12 @@ export const getNodeDefinition = (type) =>
 export const getNodePreview = (node) => {
   const data = node.data || {};
   switch (node.type) {
+    case 'manualTrigger':
+      return data.prompt ? data.prompt.slice(0, 34) : data.label || 'Manual Trigger';
     case 'scheduleTrigger':
-      return `${data.cronExpression || '0 9 * * *'} (${data.timezone || 'UTC'})`;
+      return data.prompt
+        ? `${data.cronExpression || '0 9 * * *'} · ${data.prompt.slice(0, 22)}`
+        : `${data.cronExpression || '0 9 * * *'} (${data.timezone || 'UTC'})`;
     case 'httpRequest':
       return `${data.method || 'GET'} ${(data.url || '').replace(/^https?:\/\//, '').slice(0, 32)}`;
     case 'aiAgent':

@@ -49,22 +49,42 @@ const sleepWithSignal = (ms, signal) =>
 
 export const executeNode = async (node, input, context = {}) => {
   switch (node.type) {
-    case 'manualTrigger':
+    case 'manualTrigger': {
+      const runtimePrompt =
+        typeof context.triggerPayload?.prompt === 'string'
+          ? context.triggerPayload.prompt.trim()
+          : typeof context.triggerPayload === 'string'
+          ? context.triggerPayload.trim()
+          : '';
+      const configuredPrompt = typeof node.data?.prompt === 'string' ? node.data.prompt.trim() : '';
+      const userPrompt = runtimePrompt || configuredPrompt;
       return {
         triggeredBy: 'manual',
         message: 'Workflow started',
         timestamp: new Date().toISOString(),
+        ...(userPrompt ? { userPrompt } : {}),
         payload: context.triggerPayload ?? null
       };
+    }
 
-    case 'scheduleTrigger':
+    case 'scheduleTrigger': {
+      const runtimePrompt =
+        typeof context.triggerPayload?.prompt === 'string'
+          ? context.triggerPayload.prompt.trim()
+          : typeof context.triggerPayload === 'string'
+          ? context.triggerPayload.trim()
+          : '';
+      const configuredPrompt = typeof node.data?.prompt === 'string' ? node.data.prompt.trim() : '';
+      const userPrompt = runtimePrompt || configuredPrompt;
       return {
         triggeredBy: 'schedule',
         cronExpression: node.data?.cronExpression || '',
         timezone: node.data?.timezone || 'UTC',
         timestamp: new Date().toISOString(),
+        ...(userPrompt ? { userPrompt } : {}),
         payload: context.triggerPayload ?? null
       };
+    }
 
     case 'webhookTrigger':
       return {

@@ -1,3 +1,122 @@
+export const JOB_PORTAL_OPTIONS = [
+  { id: 'linkedin', label: 'LinkedIn' },
+  { id: 'naukri', label: 'Naukri' },
+  { id: 'wellfound', label: 'Wellfound' },
+  { id: 'internshala', label: 'Internshala' },
+  { id: 'glassdoor', label: 'Glassdoor' }
+];
+
+export const EXPERIENCE_PRESETS = [
+  'Fresher / 0-1 years',
+  '0-2 years',
+  '2-4 years',
+  '4-6 years',
+  '5+ years / Senior',
+  'Internship'
+];
+
+export const DEFAULT_JOB_DIGEST_PREFS = {
+  userPrompt:
+    'Find Software Engineer, Full Stack, React, and Node.js developer jobs suitable for my experience level.',
+  experience: '0-2 years',
+  location: 'India, Remote',
+  portals: ['linkedin', 'naukri', 'wellfound', 'internshala', 'glassdoor'],
+  datePosted: 'today',
+  cronExpression: '0 9 * * *',
+  timezone: 'Asia/Kolkata'
+};
+
+export const buildJobDigestWorkflow = (overrides = {}) => {
+  const prefs = { ...DEFAULT_JOB_DIGEST_PREFS, ...overrides };
+  const cleanPrompt = String(prefs.userPrompt || DEFAULT_JOB_DIGEST_PREFS.userPrompt).trim();
+  const cleanExp = String(prefs.experience || '').trim();
+  const cleanLoc = String(prefs.location || '').trim();
+  const portalList = (Array.isArray(prefs.portals) && prefs.portals.length > 0
+    ? prefs.portals
+    : DEFAULT_JOB_DIGEST_PREFS.portals
+  ).join(',');
+  const datePosted = ['today', 'week', 'month'].includes(prefs.datePosted) ? prefs.datePosted : 'today';
+  const cronExpression = String(prefs.cronExpression || '0 9 * * *').trim();
+  const timezone = String(prefs.timezone || 'Asia/Kolkata').trim();
+
+  const triggerPrompt = [
+    cleanPrompt,
+    cleanExp ? `Experience: ${cleanExp}` : null,
+    cleanLoc ? `Location: ${cleanLoc}` : null,
+    `Portals: ${portalList}`,
+    `Posted: ${datePosted}`
+  ]
+    .filter(Boolean)
+    .join(' | ');
+
+  const agentPrompt = [
+    'Find the latest matching job openings using Serper.dev multi-portal search and public job APIs.',
+    '',
+    `User Job & Experience Prompt: ${cleanPrompt}`,
+    cleanExp ? `Preferred Experience: ${cleanExp}` : null,
+    cleanLoc ? `Preferred Location: ${cleanLoc}` : null,
+    `Target Portals: ${portalList}`,
+    `Date Window: ${datePosted}`,
+    '',
+    'Execution Rules:',
+    '1. Always check <workflow_data>.userPrompt (if present) first — if the user updated the job role, skills, experience level, or location in the trigger prompt or runtime input, prioritize those criteria.',
+    '2. Extract comma-separated role/skill keywords, experience, location, portals, and datePosted, then call fetch_job_openings with limit 50.',
+    '3. Return ONLY the exact telegramSafeDigest string from the tool result so original apply links are preserved and fit inside Telegram 4096 characters.'
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return {
+    name: 'Daily Autonomous Job Search (Serper)',
+    description:
+      'Uses Serper.dev (LinkedIn, Naukri, Wellfound, Internshala, Glassdoor) + public job feeds tailored to your prompt & experience level, then delivers original apply links to Telegram.',
+    schedule: { enabled: false, cronExpression, timezone },
+    nodes: [
+      {
+        id: 'n1',
+        type: 'scheduleTrigger',
+        position: { x: 60, y: 180 },
+        data: {
+          label: 'Daily Job Trigger',
+          cronExpression,
+          timezone,
+          prompt: triggerPrompt
+        }
+      },
+      {
+        id: 'n2',
+        type: 'autonomousAgent',
+        position: { x: 370, y: 180 },
+        data: {
+          label: 'Serper Job Search Agent',
+          prompt: agentPrompt,
+          allowedTools: ['fetch_job_openings', 'get_current_datetime'],
+          maxIterations: 5,
+          maxToolCalls: 8,
+          timeoutMs: 45000,
+          includePreviousContext: true
+        }
+      },
+      {
+        id: 'n3',
+        type: 'telegram',
+        position: { x: 700, y: 180 },
+        data: {
+          label: 'Send Telegram Digest',
+          message: '',
+          fitToTelegramLimit: true
+        }
+      }
+    ],
+    edges: [
+      { id: 'e1-2', source: 'n1', target: 'n2' },
+      { id: 'e2-3', source: 'n2', target: 'n3' }
+    ]
+  };
+};
+
+const defaultJobDigest = buildJobDigestWorkflow();
+
 export const WORKFLOW_TEMPLATES = [
   {
     id: 'ai-data-analysis',
@@ -249,46 +368,8 @@ export const WORKFLOW_TEMPLATES = [
   },
   {
     id: 'daily-job-digest',
-    name: 'Daily Autonomous Job Digest',
-    description: 'Fetches latest openings via public APIs + Serper.dev / SerpAPI / JSearch (if configured in Settings), keeps original links, and packs the max fitting Telegram.',
     category: 'Autonomous AI',
-    schedule: { enabled: false, cronExpression: '0 9 * * *', timezone: 'Asia/Kolkata' },
-    nodes: [
-      {
-        id: 'n1',
-        type: 'scheduleTrigger',
-        position: { x: 60, y: 180 },
-        data: { label: 'Daily 9AM IST', cronExpression: '0 9 * * *', timezone: 'Asia/Kolkata' }
-      },
-      {
-        id: 'n2',
-        type: 'autonomousAgent',
-        position: { x: 370, y: 180 },
-        data: {
-          label: 'Job Digest Agent',
-          prompt:
-            'Call fetch_job_openings with keywords "software engineer,react,node,developer", datePosted "today", and limit 50. Return ONLY the exact telegramSafeDigest string from the tool result so every original apply link is preserved and fits inside Telegram 4096 characters.',
-          allowedTools: ['fetch_job_openings', 'get_current_datetime'],
-          maxIterations: 4,
-          maxToolCalls: 6,
-          timeoutMs: 35000,
-          includePreviousContext: false
-        }
-      },
-      {
-        id: 'n3',
-        type: 'telegram',
-        position: { x: 700, y: 180 },
-        data: {
-          label: 'Send Telegram Digest',
-          message: '',
-          fitToTelegramLimit: true
-        }
-      }
-    ],
-    edges: [
-      { id: 'e1-2', source: 'n1', target: 'n2' },
-      { id: 'e2-3', source: 'n2', target: 'n3' }
-    ]
+    supportsJobPromptCustomizer: true,
+    ...defaultJobDigest
   }
 ];

@@ -1,7 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { executeWorkflow, getExecutionOrder } from '../src/services/workflowEngine.js';
-import { executeTool, getDefaultPermittedToolNames, JOB_FEED_EXTRACTORS } from '../src/tools/toolRegistry.js';
+import {
+  buildExperienceQueryClause,
+  executeTool,
+  getDefaultPermittedToolNames,
+  isExperienceMismatch,
+  JOB_FEED_EXTRACTORS
+} from '../src/tools/toolRegistry.js';
 import { fitTelegramMessage, TELEGRAM_MAX_LENGTH } from '../src/services/telegramService.js';
 import { validateExternalUrl } from '../src/utils/urlSecurity.js';
 
@@ -226,4 +232,40 @@ test('Phase C: Expanded Tool Registry & SSRF Protection', async () => {
   });
   assert.equal(jsearchExtracted[0].source, 'Wellfound');
   assert.equal(jsearchExtracted[0].url, 'https://wellfound.com/jobs/99999');
+
+  // Experience query builder & junior/fresher mismatch filter
+  assert.match(buildExperienceQueryClause('0-2 years'), /fresher/i);
+  assert.equal(buildExperienceQueryClause('3-5 years'), '"3-5 years"');
+  assert.equal(isExperienceMismatch('Principal Staff Engineer', 'fresher'), true);
+  assert.equal(isExperienceMismatch('Junior Associate Software Engineer', '0-1 years'), false);
+
+  // Trigger nodes emit configured or runtime userPrompt for downstream job/AI agents
+  const configuredTriggerRun = await executeWorkflow(
+    [
+      {
+        id: 't1',
+        type: 'scheduleTrigger',
+        data: { cronExpression: '0 9 * * *', timezone: 'Asia/Kolkata', prompt: 'Find React jobs 0-2 yrs' }
+      }
+    ],
+    [],
+    { detailed: true }
+  );
+  assert.equal(configuredTriggerRun.results[0].output.userPrompt, 'Find React jobs 0-2 yrs');
+
+  const runtimeOverrideRun = await executeWorkflow(
+    [
+      {
+        id: 't1',
+        type: 'scheduleTrigger',
+        data: { cronExpression: '0 9 * * *', timezone: 'Asia/Kolkata', prompt: 'Default prompt' }
+      }
+    ],
+    [],
+    { detailed: true, triggerPayload: { prompt: 'Override: Python backend 2-4 years in Pune' } }
+  );
+  assert.equal(
+    runtimeOverrideRun.results[0].output.userPrompt,
+    'Override: Python backend 2-4 years in Pune'
+  );
 });
