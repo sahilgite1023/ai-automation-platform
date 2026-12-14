@@ -3,10 +3,14 @@ import assert from 'node:assert/strict';
 import { executeWorkflow, getExecutionOrder } from '../src/services/workflowEngine.js';
 import {
   buildExperienceQueryClause,
+  buildSerperRoleExpr,
   executeTool,
+  extractKeywordMatchTokens,
   getDefaultPermittedToolNames,
   isExperienceMismatch,
-  JOB_FEED_EXTRACTORS
+  JOB_FEED_EXTRACTORS,
+  matchesLocationFilter,
+  parseLocationTokens
 } from '../src/tools/toolRegistry.js';
 import { fitTelegramMessage, TELEGRAM_MAX_LENGTH } from '../src/services/telegramService.js';
 import { validateExternalUrl } from '../src/utils/urlSecurity.js';
@@ -267,5 +271,20 @@ test('Phase C: Expanded Tool Registry & SSRF Protection', async () => {
   assert.equal(
     runtimeOverrideRun.results[0].output.userPrompt,
     'Override: Python backend 2-4 years in Pune'
+  );
+
+  // Multi-location OR matching & token extraction prevent empty "India, Remote" filter misses
+  const locTokens = parseLocationTokens('India, Remote');
+  assert.deepEqual(locTokens, ['india', 'remote']);
+  assert.equal(matchesLocationFilter('Worldwide', locTokens), true);
+  assert.equal(matchesLocationFilter('Bengaluru, India', locTokens), true);
+  assert.equal(matchesLocationFilter('Germany Only', ['india', 'pune']), false);
+
+  const kwTokens = extractKeywordMatchTokens('Software Developer Intern, AI/GenAI Intern');
+  assert.ok(kwTokens.includes('react') === false);
+  assert.ok(kwTokens.includes('ai') && kwTokens.includes('genai') && kwTokens.includes('intern'));
+  assert.equal(
+    buildSerperRoleExpr(['backend node.js intern', 'ai/genai intern']),
+    '("backend node.js intern" OR "ai" OR "genai intern")'
   );
 });

@@ -358,6 +358,7 @@ export const JOB_FEED_EXTRACTORS = {
       title: j.title,
       company: j.company_name,
       location: j.candidate_required_location || 'Remote',
+      tags: Array.isArray(j.tags) ? j.tags.join(' ') : j.category || '',
       url: j.url,
       source: 'Remotive',
       publishedAt: j.publication_date || null
@@ -367,6 +368,7 @@ export const JOB_FEED_EXTRACTORS = {
       title: j.title,
       company: j.company_name,
       location: j.location || (j.remote ? 'Remote' : ''),
+      tags: Array.isArray(j.tags) ? j.tags.join(' ') : '',
       url: j.url,
       source: 'Arbeitnow',
       publishedAt: j.created_at ? new Date(j.created_at * 1000).toISOString() : null
@@ -379,6 +381,7 @@ export const JOB_FEED_EXTRACTORS = {
         Array.isArray(j.locationRestrictions) && j.locationRestrictions.length > 0
           ? j.locationRestrictions.join(', ')
           : 'Remote',
+      tags: Array.isArray(j.categories) ? j.categories.join(' ') : '',
       url: j.applicationLink || j.guid,
       source: 'Himalayas',
       publishedAt: j.pubDate ? new Date(j.pubDate * 1000).toISOString() : null
@@ -388,6 +391,7 @@ export const JOB_FEED_EXTRACTORS = {
       title: j.jobTitle,
       company: j.companyName,
       location: j.jobGeo || 'Remote',
+      tags: [j.jobIndustry, j.jobType].flat().filter(Boolean).join(' '),
       url: j.url,
       source: 'Jobicy',
       publishedAt: j.pubDate || null
@@ -423,6 +427,58 @@ export const JOB_FEED_EXTRACTORS = {
       source: j.job_publisher || detectPortalFromUrl(j.job_apply_link, 'JSearch'),
       publishedAt: j.job_posted_at_datetime_utc || null
     }))
+};
+
+export const parseLocationTokens = (location = '') => {
+  return String(location || '')
+    .split(/[,;|]+|\bor\b/i)
+    .map((part) => part.replace(/["'<>]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase())
+    .filter(Boolean);
+};
+
+export const matchesLocationFilter = (jobLocation = '', locationTokens = []) => {
+  if (!Array.isArray(locationTokens) || locationTokens.length === 0) return true;
+  const locLower = String(jobLocation || '').toLowerCase();
+  return locationTokens.some((tok) => {
+    if (locLower.includes(tok)) return true;
+    if (tok === 'remote' && /\b(remote|anywhere|worldwide|global)\b/.test(locLower)) return true;
+    return false;
+  });
+};
+
+export const extractKeywordMatchTokens = (keywords = '') => {
+  const stopWords = new Set(['and', 'or', 'for', 'the', 'with', 'in', 'job', 'jobs', 'role', 'roles', 'openings']);
+  const tokens = new Set();
+  const phrases = String(keywords || '')
+    .split(/[,;|]+/)
+    .map((k) => k.trim().toLowerCase())
+    .filter(Boolean);
+
+  for (const phrase of phrases) {
+    tokens.add(phrase);
+    for (const part of phrase.split(/[\s/]+/)) {
+      const cleaned = part.replace(/[^a-z0-9.+#-]/g, '');
+      if (cleaned.length >= 2 && !stopWords.has(cleaned)) {
+        tokens.add(cleaned);
+      }
+    }
+  }
+  return Array.from(tokens);
+};
+
+export const buildSerperRoleExpr = (keywordList = []) => {
+  const rawTerms = [];
+  for (const phrase of keywordList) {
+    for (const sub of String(phrase).split('/')) {
+      const clean = sub.replace(/["'<>]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (clean && !rawTerms.includes(clean)) {
+        rawTerms.push(clean);
+      }
+    }
+  }
+  const chosen = rawTerms.slice(0, 5);
+  if (chosen.length === 0) return '"software engineer"';
+  return `(${chosen.map((k) => `"${k}"`).join(' OR ')})`;
 };
 
 export const buildExperienceQueryClause = (experience = '') => {
@@ -506,9 +562,11 @@ registerTool(
       .split(',')
       .map((k) => k.trim().toLowerCase())
       .filter(Boolean);
+    const matchTokens = extractKeywordMatchTokens(keywords);
     const cleanExp = String(experience || '').trim();
-    const locFilter = String(location || '').trim().toLowerCase();
+    const locTokens = parseLocationTokens(location);
     const primaryQuery = keywordList[0] || 'software engineer';
+    const simpleTag = matchTokens.find((t) => /^[a-z0-9-]{2,24}$/.test(t) && t !== 'intern' && t !== 'software') || '';
 
     const resolveCred = async (provider, envVar) => {
       if (typeof context.resolveCredential === 'function') {
@@ -525,11 +583,11 @@ registerTool(
     ]);
 
     const portalMap = {
-      linkedin: 'site:linkedin.com/jobs/view',
+      linkedin: 'site:linkedin.com/jobs',
       naukri: 'site:naukri.com/job-listings',
       wellfound: 'site:wellfound.com/jobs',
-      internshala: 'site:internshala.com/job',
-      glassdoor: 'site:glassdoor.com/job-listing'
+      internshala: '(site:internshala.com/job OR site:internshala.com/internship)',
+      glassdoor: '(site:glassdoor.com/job-listing OR site:glassdoor.co.in/job-listing)'
     };
     const chosenPortals = String(portals || '')
       .split(',')
@@ -542,15 +600,16 @@ registerTool(
 
     if (serperKey) {
       const siteFilter = effectivePortals.map((p) => portalMap[p]).join(' OR ');
-      const roleExpr = keywordList.length > 0
-        ? `(${keywordList.slice(0, 4).map((k) => `"${k}"`).join(' OR ')})`
-        : '"software engineer"';
+      const roleExpr = buildSerperRoleExpr(keywordList);
       const expClause = buildExperienceQueryClause(cleanExp);
-      const serperQuery = `(${siteFilter}) ${roleExpr}${expClause ? ` ${expClause}` : ''}${location ? ` "${location}"` : ''}`;
+      const locClause =
+        locTokens.length > 0 ? `(${locTokens.slice(0, 5).map((l) => `"${l}"`).join(' OR ')})` : '';
+      const serperQuery = `(${siteFilter}) ${roleExpr}${expClause ? ` ${expClause}` : ''}${locClause ? ` ${locClause}` : ''}`;
       const tbs = datePosted === 'month' ? 'qdr:m' : datePosted === 'week' ? 'qdr:w' : 'qdr:d';
 
       sourceSpecs.push({
         name: 'Serper (Portals)',
+        isSerper: true,
         url: 'https://google.serper.dev/search',
         method: 'POST',
         headers: {
@@ -558,6 +617,16 @@ registerTool(
           'Content-Type': 'application/json'
         },
         body: { q: serperQuery, num: 30, tbs },
+        fallbackBodies: [
+          // Fallback 1: broaden 24h Google index window to past week (most job boards take >24h to get crawled)
+          ...(tbs === 'qdr:d'
+            ? [{ q: serperQuery, num: 30, tbs: 'qdr:w' }]
+            : []),
+          // Fallback 2: drop strict experience clause over past week while keeping portals + roles + locations
+          ...(expClause
+            ? [{ q: `(${siteFilter}) ${roleExpr}${locClause ? ` ${locClause}` : ''}`, num: 30, tbs: tbs === 'qdr:m' ? 'qdr:m' : 'qdr:w' }]
+            : [])
+        ],
         skipKeywordFilter: true,
         skipLocationFilter: true,
         extract: JOB_FEED_EXTRACTORS.serper
@@ -565,7 +634,8 @@ registerTool(
     }
 
     if (serpapiKey) {
-      const q = `${keywordList.slice(0, 3).join(' OR ') || primaryQuery}${cleanExp ? ` ${cleanExp}` : ''}${location ? ` ${location}` : ''}`;
+      const locText = locTokens.slice(0, 2).join(' ');
+      const q = `${keywordList.slice(0, 3).join(' OR ') || primaryQuery}${cleanExp ? ` ${cleanExp}` : ''}${locText ? ` ${locText}` : ''}`;
       sourceSpecs.push({
         name: 'SerpAPI (Google Jobs)',
         url: `https://serpapi.com/search.json?engine=google_jobs&q=${encodeURIComponent(q)}&api_key=${encodeURIComponent(serpapiKey)}`,
@@ -577,7 +647,8 @@ registerTool(
     }
 
     if (jsearchKey) {
-      const q = `${keywordList.slice(0, 3).join(' ') || primaryQuery}${cleanExp ? ` ${cleanExp}` : ''}${location ? ` in ${location}` : ''}`;
+      const locText = locTokens.slice(0, 2).join(' ');
+      const q = `${keywordList.slice(0, 3).join(' ') || primaryQuery}${cleanExp ? ` ${cleanExp}` : ''}${locText ? ` in ${locText}` : ''}`;
       const jDate = datePosted === 'month' ? 'month' : datePosted === 'week' ? 'week' : 'today';
       sourceSpecs.push({
         name: 'JSearch (RapidAPI)',
@@ -596,7 +667,7 @@ registerTool(
     sourceSpecs.push(
       {
         name: 'Remotive',
-        url: `https://remotive.com/api/remote-jobs${keywordList[0] ? `?search=${encodeURIComponent(keywordList[0])}` : ''}`,
+        url: `https://remotive.com/api/remote-jobs${simpleTag ? `?search=${encodeURIComponent(simpleTag)}` : '?limit=60'}`,
         method: 'GET',
         skipKeywordFilter: false,
         extract: JOB_FEED_EXTRACTORS.remotive
@@ -617,7 +688,7 @@ registerTool(
       },
       {
         name: 'Jobicy',
-        url: `https://jobicy.com/api/v2/remote-jobs?count=50${keywordList[0] ? `&tag=${encodeURIComponent(keywordList[0])}` : ''}`,
+        url: `https://jobicy.com/api/v2/remote-jobs?count=50${simpleTag ? `&tag=${encodeURIComponent(simpleTag)}` : ''}`,
         method: 'GET',
         skipKeywordFilter: false,
         extract: JOB_FEED_EXTRACTORS.jobicy
@@ -634,7 +705,30 @@ registerTool(
           maxBytes: 512 * 1024
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return { spec, items: spec.extract(res.data) };
+        let items = spec.extract(res.data);
+        let fallbackUsed = false;
+
+        if (spec.isSerper && items.length === 0 && Array.isArray(spec.fallbackBodies)) {
+          for (const fbBody of spec.fallbackBodies) {
+            const fbRes = await safeFetch(spec.url, {
+              method: spec.method || 'POST',
+              headers: spec.headers || {},
+              body: fbBody,
+              timeoutMs: 10000,
+              maxBytes: 512 * 1024
+            }).catch(() => null);
+            if (fbRes?.ok) {
+              const fbItems = spec.extract(fbRes.data);
+              if (fbItems.length > 0) {
+                items = fbItems;
+                fallbackUsed = true;
+                break;
+              }
+            }
+          }
+        }
+
+        return { spec, items, fallbackUsed };
       })
     );
 
@@ -646,22 +740,27 @@ registerTool(
       const spec = sourceSpecs[i];
       const outcome = settled[i];
       if (outcome.status === 'fulfilled') {
-        sources[spec.name] = { ok: true, rawCount: outcome.value.items.length };
+        sources[spec.name] = {
+          ok: true,
+          rawCount: outcome.value.items.length,
+          ...(outcome.value.fallbackUsed ? { fallbackUsed: true } : {})
+        };
         for (const item of outcome.value.items) {
           if (!item?.title || !item?.url) continue;
           const cleanTitle = String(item.title).trim();
           const cleanCompany = String(item.company || 'Unknown').trim();
           const cleanLoc = String(item.location || 'Remote').trim();
+          const cleanTags = String(item.tags || '').trim();
           const cleanUrl = String(item.url).trim();
 
-          if (!spec.skipKeywordFilter && keywordList.length > 0) {
-            const haystack = `${cleanTitle} ${cleanCompany}`.toLowerCase();
-            if (!keywordList.some((kw) => haystack.includes(kw))) continue;
+          if (!spec.skipKeywordFilter && matchTokens.length > 0) {
+            const haystack = `${cleanTitle} ${cleanCompany} ${cleanTags}`.toLowerCase();
+            if (!matchTokens.some((tok) => haystack.includes(tok))) continue;
           }
           if (!spec.skipKeywordFilter && cleanExp && isExperienceMismatch(cleanTitle, cleanExp)) {
             continue;
           }
-          if (!spec.skipLocationFilter && locFilter && !cleanLoc.toLowerCase().includes(locFilter)) {
+          if (!spec.skipLocationFilter && !matchesLocationFilter(cleanLoc, locTokens)) {
             continue;
           }
 
@@ -709,7 +808,10 @@ registerTool(
     }
 
     if (jobs.length === 0) {
-      digest = `${header}\n\nNo matching openings found for the current filters.`;
+      const sourceSummary = Object.entries(sources)
+        .map(([name, info]) => `${name}: ${info.ok ? `${info.rawCount} raw` : info.error}`)
+        .join(', ');
+      digest = `${header}\n\nNo matching openings found for the current filters.\nChecked: ${sourceSummary}`;
     }
 
     return {
