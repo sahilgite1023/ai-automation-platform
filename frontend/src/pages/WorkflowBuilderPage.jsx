@@ -4,7 +4,6 @@ import {
   addEdge,
   Background,
   Controls,
-  MiniMap,
   ReactFlow,
   ReactFlowProvider,
   useEdgesState,
@@ -652,12 +651,12 @@ function BuilderCanvas() {
               }}
               onPaneClick={() => setSelectedNodeId(null)}
               fitView
+              proOptions={{ hideAttribution: true }}
               deleteKeyCode={['Backspace', 'Delete']}
               multiSelectionKeyCode={['Shift', 'Meta', 'Control']}
             >
               <Background gap={20} size={1} color="rgba(113,113,122,0.22)" />
               <Controls />
-              <MiniMap className="hidden sm:block" />
             </ReactFlow>
 
             {!validationState.valid && validationState.errors?.length > 0 && (
