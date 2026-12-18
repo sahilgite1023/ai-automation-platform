@@ -5,7 +5,6 @@ import {
   ArrowRight,
   Bot,
   CheckCircle2,
-  ChevronDown,
   Cpu,
   GitBranch,
   Github,
@@ -17,7 +16,6 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '../store/useAuthStore';
 import { AetherFlowMark, GeminiMark, HttpMark, McpMark, TelegramMark } from '../components/ProviderIcons';
-import ParticleBackground from '../components/ParticleBackground';
 
 const DEMO_NODES = [
   { id: '01', label: 'Schedule Trigger', sub: '0 9 * * * · UTC', status: 'triggered', icon: Cpu, accent: 'text-emerald-400 border-emerald-500/30' },
@@ -87,24 +85,15 @@ export default function LandingPage() {
       </header>
 
       {/* Hero */}
-      <section className="relative flex min-h-[calc(100vh-3.5rem)] min-h-[calc(100dvh-3.5rem)] items-center overflow-hidden bg-surface-0">
-        <ParticleBackground />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_68%_48%_at_50%_50%,rgb(var(--surface-0)/0.54)_0%,transparent_72%)]"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-surface-0 to-transparent"
-        />
-        <div className="relative z-10 mx-auto w-full max-w-6xl px-4 py-12 sm:px-6 sm:py-16">
-          <div className="mx-auto max-w-4xl text-center">
+      <section className="relative overflow-hidden bg-grid-subtle">
+        <div className="mx-auto max-w-6xl px-4 pb-20 pt-16 sm:px-6 lg:pt-24">
+          <div className="mx-auto max-w-3xl text-center">
             <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-borderc bg-surface-1 px-3 py-1 text-[11px] font-medium text-zinc-400">
               <span className="h-1.5 w-1.5 rounded-full bg-indigo-400" />
               <span>DAG Orchestration · Gemini Interactions API · MCP · BullMQ</span>
             </div>
 
-            <h1 className="text-4xl font-semibold tracking-tight sm:text-5xl md:text-6xl lg:leading-[1.08]">
+            <h1 className="text-3xl font-semibold tracking-tight sm:text-5xl lg:leading-[1.12]">
               Deterministic workflows meet{' '}
               <span className="text-indigo-400">governed autonomous AI agents</span>
             </h1>
@@ -130,29 +119,9 @@ export default function LandingPage() {
               </Link>
             </div>
           </div>
-        </div>
 
-        <div className="pointer-events-none absolute bottom-6 inset-x-0 z-10 flex justify-center">
-          <a
-            href="#pipeline-demo"
-            aria-label="Scroll to workflow demonstration"
-            className="pointer-events-auto inline-flex rounded-full border border-borderc bg-surface-1/75 p-2 text-zinc-400 backdrop-blur transition hover:border-indigo-500/50 hover:text-zinc-100"
-          >
-            <motion.span
-              animate={reduceMotion ? undefined : { y: [0, 4, 0] }}
-              transition={reduceMotion ? undefined : { duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
-              className="inline-flex"
-            >
-              <ChevronDown className="h-4 w-4" />
-            </motion.span>
-          </a>
-        </div>
-      </section>
-
-      {/* Animated Workflow Demonstration */}
-      <section id="pipeline-demo" className="scroll-mt-20 bg-surface-0 pb-16 pt-4 sm:pb-20 sm:pt-6">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6">
-          <div className="rounded-2xl border border-borderc bg-surface-1/95 p-5 sm:p-7 shadow-2xl backdrop-blur">
+          {/* Animated Workflow Demonstration */}
+          <div className="mt-14 rounded-2xl border border-borderc bg-surface-1/95 p-5 sm:p-7 shadow-2xl backdrop-blur">
             <div className="mb-5 flex flex-wrap items-center justify-between gap-2 border-b border-borderc pb-3 text-xs">
               <div className="flex items-center gap-2 font-mono text-zinc-400">
                 <span className="h-2 w-2 rounded-full bg-emerald-400" />
