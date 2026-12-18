@@ -50,9 +50,9 @@ export default function LandingPage() {
 
           <div className="flex items-center gap-2.5">
             <a
-              href="https://github.com"
+              href="https://github.com/sahilgite1023/ai-automation-platform"
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-borderc px-3 py-1.5 text-xs font-medium text-zinc-300 hover:bg-surface-2"
             >
               <Github className="h-3.5 w-3.5" />
