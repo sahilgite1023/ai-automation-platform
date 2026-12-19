@@ -25,6 +25,23 @@
     -moz-osx-font-smoothing: grayscale;
   }
 
+  html.lenis,
+  html.lenis body {
+    height: auto;
+  }
+
+  .lenis.lenis-smooth {
+    scroll-behavior: auto !important;
+  }
+
+  .lenis.lenis-smooth [data-lenis-prevent] {
+    overscroll-behavior: contain;
+  }
+
+  .lenis.lenis-stopped {
+    overflow: hidden;
+  }
+
   body {
     background-color: rgb(var(--surface-0));
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
@@ -37,6 +54,42 @@
     linear-gradient(to right, rgba(113, 113, 122, 0.08) 1px, transparent 1px),
     linear-gradient(to bottom, rgba(113, 113, 122, 0.08) 1px, transparent 1px);
   background-size: 32px 32px;
+}
+
+/* Hairline architectural grid for editorial sections */
+.bg-grid-hairline {
+  background-image:
+    linear-gradient(to right, rgba(113, 113, 122, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(113, 113, 122, 0.06) 1px, transparent 1px);
+  background-size: 64px 64px;
+}
+
+/* Crisp architectural card hover — no radial glow gradients */
+.spotlight-card {
+  position: relative;
+  overflow: hidden;
+  transition:
+    border-color 180ms ease,
+    background-color 180ms ease,
+    box-shadow 180ms ease,
+    transform 180ms ease;
+}
+
+.spotlight-card:hover {
+  box-shadow: 0 8px 24px -16px rgba(0, 0, 0, 0.25);
+}
+
+.dark .spotlight-card:hover {
+  box-shadow: 0 10px 28px -18px rgba(0, 0, 0, 0.7);
+}
+
+/* Subtle horizontal scrollbar hide for carousels/tracks */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 /* Custom subtle scrollbars */

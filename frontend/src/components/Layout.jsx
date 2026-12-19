@@ -94,19 +94,25 @@ export default function Layout() {
 
       {/* Collapsible Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex flex-col border-r border-borderc bg-surface-1 transition-all duration-200 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 flex flex-col border-r border-borderc bg-surface-1 transition-all duration-200 lg:relative lg:z-30 lg:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         } ${sidebarCollapsed ? 'w-60 lg:w-[68px]' : 'w-60'}`}
       >
-        <div className="flex h-14 items-center justify-between border-b border-borderc px-3.5">
+        <div
+          className={`relative flex h-14 items-center border-b border-borderc ${
+            sidebarCollapsed ? 'justify-between px-3.5 lg:justify-center lg:px-0' : 'justify-between px-3.5'
+          }`}
+        >
           <Link
             to="/dashboard"
-            className="flex items-center gap-2.5 font-semibold tracking-tight overflow-hidden"
+            className={`flex items-center gap-2.5 font-semibold tracking-tight ${
+              sidebarCollapsed ? 'lg:justify-center' : 'min-w-0 overflow-hidden'
+            }`}
           >
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-sm shadow-indigo-500/20">
               <AetherFlowMark className="h-4 w-4" />
             </span>
-            <span className={`text-sm transition-opacity ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
+            <span className={`truncate text-sm ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
               AetherFlow
             </span>
           </Link>
@@ -115,32 +121,52 @@ export default function Layout() {
             type="button"
             onClick={() => setSidebarOpen(false)}
             aria-label="Close navigation"
-            className="rounded p-1 text-zinc-400 hover:bg-surface-2 lg:hidden"
+            className="rounded p-1 text-zinc-400 hover:bg-surface-2 hover:text-zinc-900 dark:hover:text-zinc-100 lg:hidden"
           >
             <X className="h-4 w-4" />
           </button>
 
+          {!sidebarCollapsed && (
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              aria-label="Collapse sidebar"
+              className="hidden rounded-md p-1 text-zinc-400 transition hover:bg-surface-2 hover:text-zinc-900 dark:hover:text-zinc-100 lg:inline-flex"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+
+        {/* Clean border-mounted expand button when collapsed on desktop */}
+        {sidebarCollapsed && (
           <button
             type="button"
             onClick={toggleSidebar}
-            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="hidden rounded-md p-1 text-zinc-400 hover:bg-surface-2 hover:text-zinc-100 lg:inline-flex"
+            aria-label="Expand sidebar"
+            className="absolute -right-3 top-4 z-40 hidden h-6 w-6 items-center justify-center rounded-full border border-borderc bg-surface-1 text-zinc-500 shadow-sm transition hover:border-indigo-500/50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 lg:inline-flex"
           >
-            {sidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+            <ChevronRight className="h-3.5 w-3.5" />
           </button>
-        </div>
+        )}
 
-        <nav className="flex-1 space-y-5 overflow-y-auto px-2.5 py-4">
-          {NAV_GROUPS.map((group) => (
+        <nav
+          className={`flex-1 overflow-y-auto py-4 ${
+            sidebarCollapsed ? 'space-y-3 px-2.5 lg:px-0' : 'space-y-5 px-2.5'
+          }`}
+        >
+          {NAV_GROUPS.map((group, groupIdx) => (
             <div key={group.title}>
               {!sidebarCollapsed ? (
                 <p className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-widest text-zinc-500">
                   {group.title}
                 </p>
               ) : (
-                <div className="mx-2 mb-2 border-t border-borderc hidden lg:block" />
+                groupIdx > 0 && (
+                  <div className="mx-auto mb-3 hidden w-7 border-t border-borderc lg:block" />
+                )
               )}
-              <div className="space-y-0.5">
+              <div className={sidebarCollapsed ? 'space-y-1 lg:flex lg:flex-col lg:items-center' : 'space-y-0.5'}>
                 {group.items.map((item) => {
                   const Icon = item.icon;
                   const linkEl = (
@@ -149,26 +175,30 @@ export default function Layout() {
                       to={item.to}
                       onClick={() => setSidebarOpen(false)}
                       className={({ isActive }) =>
-                        `group relative flex items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition ${
+                        `group relative flex items-center rounded-lg text-xs font-medium transition ${
                           isActive
-                            ? 'bg-indigo-500/12 text-indigo-400 border border-indigo-500/25'
+                            ? 'bg-indigo-500/12 text-indigo-600 dark:text-indigo-400 border border-indigo-500/25'
                             : 'border border-transparent text-zinc-500 dark:text-zinc-400 hover:bg-surface-2 hover:text-zinc-900 dark:hover:text-zinc-100'
-                        } ${sidebarCollapsed ? 'lg:justify-center' : ''}`
+                        } ${
+                          sidebarCollapsed
+                            ? 'justify-between px-2.5 py-2 lg:h-10 lg:w-10 lg:justify-center lg:px-0 lg:py-0'
+                            : 'justify-between px-2.5 py-2'
+                        }`
                       }
                     >
                       {({ isActive }) => (
                         <>
-                          {isActive && (
+                          {isActive && !sidebarCollapsed && (
                             <span className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-r bg-indigo-500" />
                           )}
                           <span className="flex items-center gap-2.5">
-                            <Icon className="h-4 w-4 shrink-0" />
+                            <Icon className="h-[18px] w-[18px] shrink-0 lg:h-4 lg:w-4" />
                             <span className={sidebarCollapsed ? 'lg:hidden' : ''}>{item.label}</span>
                           </span>
                           {item.badgeKey === 'pendingApprovals' && pendingCount > 0 && (
                             <span
-                              className={`rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-400 ${
-                                sidebarCollapsed ? 'lg:absolute lg:right-1 lg:top-1 lg:px-1 lg:text-[9px]' : ''
+                              className={`rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-500 dark:text-amber-400 ${
+                                sidebarCollapsed ? 'lg:absolute lg:-right-1 lg:-top-1 lg:px-1 lg:py-0 lg:text-[9px]' : ''
                               }`}
                             >
                               {pendingCount}
@@ -180,7 +210,12 @@ export default function Layout() {
                   );
 
                   return sidebarCollapsed ? (
-                    <Tooltip key={item.to} content={item.label} side="right">
+                    <Tooltip
+                      key={item.to}
+                      content={item.label}
+                      side="right"
+                      className="flex w-full justify-center"
+                    >
                       {linkEl}
                     </Tooltip>
                   ) : (
